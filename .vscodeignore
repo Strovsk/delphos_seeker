@@ -1,0 +1,13 @@
+.vscode/**
+src/**
+indexer/**
+spec/**
+esbuild.js
+tsconfig.json
+.eslintrc.json
+.gitignore
+node_modules/**
+!node_modules/web-tree-sitter/**
+!node_modules/tree-sitter-wasms/**
+**/*.map
+.git/**

@@ -1,0 +1,95 @@
+{
+  "name": "delphos",
+  "displayName": "Delphos",
+  "description": "Indexes multi-language codebases (via tree-sitter) and renders a graph of gravitational nodes with PixiJS, in the style of the Obsidian graph.",
+  "version": "0.0.1",
+  "publisher": "delphos-dev",
+  "private": true,
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Visualization",
+    "Other"
+  ],
+  "activationEvents": [],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "delphos.openGraph",
+        "title": "Open gravitational graph",
+        "category": "Delphos"
+      },
+      {
+        "command": "delphos.graphFromFile",
+        "title": "Graph from this file",
+        "category": "Delphos"
+      },
+      {
+        "command": "delphos.graphFromActiveFile",
+        "title": "Graph from the active file",
+        "category": "Delphos"
+      },
+      {
+        "command": "delphos.indexWorkspace",
+        "title": "Index the whole workspace",
+        "category": "Delphos"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "delphos.openGraph"
+        },
+        {
+          "command": "delphos.graphFromActiveFile"
+        },
+        {
+          "command": "delphos.indexWorkspace"
+        },
+        {
+          "command": "delphos.graphFromFile",
+          "when": "false"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "delphos.graphFromFile",
+          "group": "navigation@99",
+          "when": "resourceExtname =~ /\\.(ts|tsx|mts|cts|js|jsx|mjs|cjs|py)$/"
+        }
+      ],
+      "editor/title/context": [
+        {
+          "command": "delphos.graphFromFile",
+          "group": "navigation@99"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run build",
+    "build": "node esbuild.js --production",
+    "watch": "node esbuild.js --watch",
+    "compile": "tsc -noEmit -p ./",
+    "lint": "eslint src indexer --ext ts"
+  },
+  "dependencies": {
+    "@pixi/unsafe-eval": "^7.4.0",
+    "d3-force": "^3.0.0",
+    "pixi.js": "^7.4.0",
+    "tree-sitter-wasms": "^0.1.13",
+    "web-tree-sitter": "^0.25.10"
+  },
+  "devDependencies": {
+    "@types/d3-force": "^3.0.10",
+    "@types/node": "^20.11.0",
+    "@types/vscode": "^1.85.0",
+    "@typescript-eslint/eslint-plugin": "^7.0.0",
+    "@typescript-eslint/parser": "^7.0.0",
+    "esbuild": "^0.20.0",
+    "eslint": "^8.56.0",
+    "typescript": "^5.3.3"
+  }
+}

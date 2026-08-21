@@ -1,0 +1,14 @@
+{
+  "gateways": [
+    {
+      "pattern": "^@acme/(?<repository>[a-z0-9-]+)-client$",
+      "company": "acme",
+      "repositoryGroup": "repository"
+    },
+    {
+      "pattern": "^https?://api\\.acme\\.internal/(?<repository>[a-z0-9-]+)",
+      "company": "acme",
+      "repositoryGroup": "repository"
+    }
+  ]
+}
