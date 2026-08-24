@@ -13,6 +13,12 @@ export interface GraphTheme {
   backgroundAlpha: number;
   fileNode: number;
   gatewayNode: number;
+  /**
+   * Color of "link" nodes (literal URL detected by `UrlLinkScanner`). Purple,
+   * so as not to clash with the file blue, the gateway orange or the red/yellow
+   * already used for root/highlight.
+   */
+  linkNode: number;
   flowRootNode: number;
   edge: number;
   edgeHighlight: number;
@@ -68,6 +74,7 @@ export function readTheme(): GraphTheme {
     backgroundAlpha: 1,
     fileNode: cssVarColor("--vscode-charts-blue", 0x3794ff),
     gatewayNode: cssVarColor("--vscode-charts-orange", 0xd18616),
+    linkNode: cssVarColor("--vscode-charts-purple", 0xb180d7),
     // Root of the flow search. Red by explicit request, and it is easy to tell
     // apart from the hover yellow and the gateway orange.
     flowRootNode: cssVarColor("--vscode-charts-red", 0xf14c4c),

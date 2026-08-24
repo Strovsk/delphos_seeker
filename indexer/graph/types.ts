@@ -13,10 +13,16 @@ export interface CodeRange {
 
 /**
  * "file": a source file. "gateway": a point of contact with another
- * service/repository (HTTP call, API client, etc.), enriched by GatewayEnricher
- * with company/repository.
+ * service/repository (HTTP call, API client, etc.), detected by a call pattern
+ * specific to each language and enriched by GatewayEnricher with
+ * company/repository. "link": a literal URL found by scanning text
+ * (`UrlLinkScanner`, cross-language, no AST), deliberately with no assumption
+ * about what it represents (it may be a real call, a documentation link, a
+ * schema namespace...); one node per unique URL (deduplicated by host + path),
+ * also eligible for the same GatewayEnricher when it matches a rule in
+ * `graph.config.json`.
  */
-export type GraphNodeKind = "file" | "gateway";
+export type GraphNodeKind = "file" | "gateway" | "link";
 
 export interface GraphNode {
   id: string;

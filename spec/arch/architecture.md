@@ -43,6 +43,9 @@ Implementation in the `delphos_seeker` repository (remote
   normalized to the same node format. `GatewayEnricher` matches the raw
   detected target against the rules in `graph.config.json` (regex →
   company/repository) and attaches `metadata.company`/`metadata.repository`.
+  There is a third node kind, a sibling of this one, "link", which detects
+  literal URLs by regex instead of by call pattern and does not depend on
+  any language. See "External link nodes" below.
 - **Rendering engine**: **PixiJS** (WebGL) in the Webview for drawing +
   **d3-force** for physics, instead of reimplementing the simulation from
   scratch. d3-force won over `force-graph` because the latter is a closed
@@ -338,6 +341,119 @@ How it works, in `GraphRenderer`:
   `this.edgeSegments`, and it is what `drawEdges()`/`drawHighlightedEdges()`
   call, so the hover/search highlight inherits the elbow for free, with no
   duplicated logic.
+
+## External link nodes
+
+Third `GraphNodeKind`, next to `file` and `gateway`: `link`. It came from a
+different question than the gateway one. Gateway asks "is this a call to
+another service?" (code pattern: `fetch(...)`, `axios.get(...)`,
+`requests.get(...)`); link asks "is there a literal URL in the text of this
+file?", without caring whether it is a call, a comment, a configuration
+constant or a link in a documentation string. That is why it is not named
+"api call": not every captured URL is one.
+
+- **Detection is regex, not AST, and is therefore cross-language for free.**
+  `UrlLinkScanner.scanForLinks()` runs over the raw `sourceText` of any
+  file, regardless of `LanguageModule`. There is no
+  `detectors/LinkDetector.ts` per language (nor does there need to be),
+  unlike `GatewayDetector`. The pattern
+  `/\b(?:https?|wss?|ftp):\/\/[^\s'"\`<>)\]]+/g` is anchored to the scheme
+  (`://`) on purpose: that is what tells a URL from an ordinary file path,
+  without having to understand the language's grammar to know whether that
+  text is a string.
+- **Second form of match: `path`, for when the scheme lives in a variable.**
+  Found in practice: ``
+  `${GRAYLOG_HOST}/api/views/search/sync?timeout=${3000}` `` never matches
+  the `scheme` pattern, because the source text contains no `://` anywhere:
+  the host only exists at runtime. Anchoring the regex better to the scheme
+  does not solve this; the scheme simply is not in the text. `PATH_PATTERN`
+  (`/\/?[A-Za-z0-9_][\w.-]*(?:\/[A-Za-z0-9_][\w.-]*){2,}\/?/g`) covers this
+  case by matching any text shaped like `some/thing/other-thing` (≥3
+  segments, ≥2 slashes), exactly what is left of a URL when the host was
+  erased by being interpolated. `scanForLinks()` runs both patterns in
+  sequence over the same `sourceText`, with `PATH_PATTERN` avoiding any
+  range already claimed by the usual `excludeRanges` *and* by the `scheme`
+  matches already accepted in this same pass (otherwise the
+  "example.com/a/b" inside a full URL would become a second "path" node for
+  the same occurrence).
+  Explicit and accepted decision: this shape also describes a local file
+  path, a front-end route, or (rarer, but real: seen in the test) a chain of
+  math divisions without spaces (`a/b/c`). There is no way to tell that
+  apart from the text alone, and the project's decision was not to try:
+  accept the ambiguity instead of demanding a certainty the regex cannot
+  give. What exists is `DetectedLink.matchKind: "scheme" | "path"`, kept in
+  `metadata.matchKind` on the node: `"scheme"` is certain (a real URL,
+  literal scheme in the text), `"path"` is "probably an external link, but
+  we do not know exactly from where". The mark shows up in the details card
+  (generic metadata rendering, no dedicated UI) instead of presenting both
+  confidences as if they were the same thing. If a later occurrence of the
+  same normalized URL appears with a literal scheme somewhere else,
+  `GraphBuilder.addLinkNode()` promotes the node from `"path"` to
+  `"scheme"`: confidence never goes down, only up. Verified cross-language
+  without writing anything new per language: the same
+  `${GRAYLOG_HOST}/api/views/search/sync` in TS (template literal) and its
+  Python equivalent (f-string) deduplicate into the same
+  `link:/api/views/search/sync` node and add up in `occurrenceCount`,
+  confirming that the mechanism is still pure raw text, not interpolation
+  syntax.
+- **The real risk was duplicating what the imports already capture**, and
+  the fix is a position filter, not a grammar one. A Deno-style ESM import
+  (`import { z } from "https://deno.land/x/zod/mod.ts"`) has a URL inside an
+  import string; without care, it would become *two* nodes: a `link` (from
+  the regex) and, if the resolver knew how to resolve URLs, a representation
+  through the import as well. In practice today's `TsModuleResolver` returns
+  `null` for non-relative specifiers without an alias, so that specific case
+  did not duplicate, but the general principle (a gateway URL also appears
+  as a string literal) was not that lucky. The solution was not to teach
+  `UrlLinkScanner` about imports or gateways: that would reopen per-language
+  work, the opposite of what this mechanism aims for. Instead,
+  `scanForLinks(sourceText, excludeRanges)` receives the ranges already
+  produced by `extractImports()` (`ImportSpec.range`, whether or not the
+  import was resolved) and by `detectNodes()` (`NodeSpec.range`, the gateway
+  targets) and discards any match whose position overlaps one of them
+  (`rangesOverlap`, a half-open interval comparison). `Indexer.ts` is what
+  builds that list and calls the scanner: the exclusion lives next to the
+  orchestration, not inside any `LanguageModule`. Verified empirically with
+  a standalone harness running the real pipeline: the `string_fragment`
+  ranges that `imports.scm`/`gateway.scm` capture (through `rangeFromNode`)
+  match exactly what the regex would match (quotes excluded), so the filter
+  is exact, not a per-line approximation.
+- **Dedup by normalized URL, not by occurrence.** Unlike the gateway node
+  (one node per `file:line:column`, because each call is a distinct event
+  worth seeing separately), a link is the same destination no matter how
+  many times or where it appears. `GraphBuilder.addLinkNode()` keeps
+  `linkNodesByUrl: Map<string, string>` and the node id is
+  `link:${normalized}`. The normalization (`normalizeLinkUrl()`) uses the
+  global `URL` constructor (available through `lib: ["ES2022", "DOM"]` in
+  `tsconfig.json`, with no new dependency) to reduce it to `protocol//host +
+  path` without a trailing slash, discarding query string and fragment:
+  `?utm_source=...` or `#section-2` should not create sibling nodes of the
+  same link. For a `path` match (no scheme/host), `new URL(rawUrl)` throws
+  and `normalizeLinkUrl()` takes the fallback: it uses the raw text as the
+  key, only trimming the trailing slash, the same reasoning as the scheme
+  case, now with no protocol/host to normalize. `metadata.occurrenceCount`
+  counts every raw occurrence, including repetitions in the same file; the
+  `contains` edges (file → link) are deduplicated separately through
+  `linkEdgeKeys`, so two hits of the same URL in the same file do not create
+  a duplicate edge, but five different files linking to the same URL create
+  five edges. That is how the graph shows "this is referenced from several
+  places".
+- **`GatewayEnricher` generalized, not duplicated.** The regex →
+  `company`/`repository` resolution from `graph.config.json` that already
+  existed for gateways now applies to links too, with no new config key: the
+  logic became the private helper `enrichNodesOfKind(store, resolver,
+  kind)`, and `enrichLinkNodes()` is just `enrichNodesOfKind(store,
+  resolver, "link")`. A link to `https://github.com/acme/billing/...` gets
+  `metadata.company`/`metadata.repository` the same way a
+  `fetch("https://api.acme.com/billing/...")` call would.
+- **Its own color (`theme.linkNode`, purple: `--vscode-charts-purple`) and a
+  latent bug fixed for free.** The Webview's details card
+  (`src/graph/index.ts`) decided the type color and label with a binary
+  ternary `kind === "gateway" ? ... : "file"`. It worked while only two
+  kinds existed, but it would silently label any `link` node as "file". It
+  became `KIND_COLOR`/`KIND_LABEL`, `Record<GraphNodeKind, string>`: besides
+  fixing the bug, TypeScript now refuses to compile if a new kind is left
+  out of the Record.
 
 ## Sharpness when zooming
 
@@ -742,9 +858,13 @@ nodes…" message never showed up. Solved by delaying `renderGraph` by two
    `writeElbow()`/`edgeSegments` in `GraphRenderer` (tree only) and
    `searchHighlight`/`applyFilter()` rewritten so they no longer call
    `buildScene()` (see "Search by import chain" and "90° elbow edges").
-9. Incremental reindexing wired to `FileWatcher` (the class exists, but
-   nobody instantiates it yet; today the graph is only built when the panel
-   opens).
-10. Import resolution through `node_modules` (TS) and site-packages/venv
+9. ~~"Link" nodes: detect literal URLs by regex (cross-language, no AST),
+   excluding what imports/gateways already capture, with dedup by normalized
+   URL.~~ ✅ done: `UrlLinkScanner` + `GraphBuilder.addLinkNode()` +
+   `GatewayEnricher.enrichLinkNodes()` (see "External link nodes").
+10. Incremental reindexing wired to `FileWatcher` (the class exists, but
+    nobody instantiates it yet; today the graph is only built when the panel
+    opens).
+11. Import resolution through `node_modules` (TS) and site-packages/venv
     (Python).
-11. Go support (`GoImportExtractor`, `GoModuleResolver` through `go.mod`).
+12. Go support (`GoImportExtractor`, `GoModuleResolver` through `go.mod`).

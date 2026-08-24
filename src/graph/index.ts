@@ -1,6 +1,6 @@
 import type { LayoutNode } from "./ForceLayout";
 import { GraphRenderer, type NodeShape, type ViewMode } from "./GraphRenderer";
-import type { SerializedGraph } from "./types";
+import type { GraphNodeKind, SerializedGraph } from "./types";
 
 /**
  * Entry point of the bundle that runs **inside the Webview**.
@@ -146,6 +146,23 @@ function setDetailField(list: HTMLElement, term: string, value: string): void {
 }
 
 /**
+ * Color and label of the circle/"type" text in the details card, by
+ * `GraphNodeKind`. Same colors as `theme.ts` (fallback hardcoded here because
+ * this part of the HUD does not go through PixiJS's custom properties).
+ */
+const KIND_COLOR: Record<GraphNodeKind, string> = {
+  file: "var(--vscode-charts-blue, #3794ff)",
+  gateway: "var(--vscode-charts-orange, #d18616)",
+  link: "var(--vscode-charts-purple, #b180d7)",
+};
+
+const KIND_LABEL: Record<GraphNodeKind, string> = {
+  file: "file",
+  gateway: "gateway",
+  link: "link",
+};
+
+/**
  * Fills (or hides) the card in the bottom right corner.
  *
  * Everything goes in through `textContent`, never `innerHTML`: label, path and
@@ -169,13 +186,10 @@ function showDetails(node: LayoutNode | undefined): void {
 
   card.hidden = false;
   title.textContent = node.label;
-  kind.style.background =
-    node.kind === "gateway"
-      ? "var(--vscode-charts-orange, #d18616)"
-      : "var(--vscode-charts-blue, #3794ff)";
+  kind.style.background = KIND_COLOR[node.kind] ?? KIND_COLOR.file;
 
   fields.textContent = "";
-  setDetailField(fields, "type", node.kind === "gateway" ? "gateway" : "file");
+  setDetailField(fields, "type", KIND_LABEL[node.kind] ?? "file");
   setDetailField(fields, "connections", formatCount(node.degree));
 
   if (node.filePath) setDetailField(fields, "path", node.filePath);

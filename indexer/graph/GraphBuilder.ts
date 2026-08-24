@@ -1,5 +1,6 @@
 import * as path from "node:path";
 import type { NodeSpec } from "../languages/LanguageModule";
+import { normalizeLinkUrl, type DetectedLink } from "../core/UrlLinkScanner";
 import { GraphStore } from "./GraphStore";
 import type { GraphNode } from "./types";
 
@@ -10,6 +11,17 @@ import type { GraphNode } from "./types";
  */
 export class GraphBuilder {
   private readonly store = new GraphStore();
+  /**
+   * Normalized URL -> id of the "link" node already created for it. This is
+   * what guarantees one node per unique URL instead of one per occurrence (see
+   * `addLinkNode`).
+   */
+  private readonly linkNodesByUrl = new Map<string, string>();
+  /**
+   * "file -> node" pairs already connected, so the edge is not duplicated when
+   * the same URL appears more than once in the same file.
+   */
+  private readonly linkEdgeKeys = new Set<string>();
 
   addFileNode(filePath: string, projectRoot: string): void {
     const id = this.fileNodeId(filePath);
@@ -44,6 +56,54 @@ export class GraphBuilder {
     };
 
     this.store.addNode(node);
+    this.store.addEdge({ source: this.fileNodeId(ownerFile), target: id, kind: "contains" });
+  }
+
+  /**
+   * Records a URL detected by `UrlLinkScanner`, deduplicating by normalized URL
+   * (see `normalizeLinkUrl`) instead of creating one node per occurrence: the
+   * same base URL referenced by several files becomes a single "link" node with
+   * a "contains" edge from each file that references it, instead of N
+   * identical, disconnected nodes. The node's `label`/`range` stay tied to the
+   * first occurrence found, just as a convenience for the "Open file" button to
+   * point somewhere; `metadata.occurrenceCount` keeps how many times the URL
+   * appeared in total, counting repetitions inside the same file.
+   */
+  addLinkNode(ownerFile: string, link: DetectedLink): void {
+    const normalized = normalizeLinkUrl(link.url);
+    let id = this.linkNodesByUrl.get(normalized);
+
+    if (!id) {
+      id = `link:${normalized}`;
+      this.linkNodesByUrl.set(normalized, id);
+      this.store.addNode({
+        id,
+        kind: "link",
+        label: link.url,
+        filePath: ownerFile,
+        range: link.range,
+        metadata: { rawTarget: link.url, matchKind: link.matchKind, occurrenceCount: 1 },
+      });
+    } else {
+      const node = this.store.getNode(id);
+      if (node) {
+        const previousCount =
+          typeof node.metadata?.occurrenceCount === "number" ? node.metadata.occurrenceCount : 1;
+        // If a later occurrence has a literal scheme (high confidence) and the
+        // node had only been seen through a "path" match (low confidence) so
+        // far, the node's confidence goes up. It never goes down: once
+        // confirmed as a real URL somewhere, it stays that way.
+        const upgradedKind =
+          node.metadata?.matchKind === "path" && link.matchKind === "scheme"
+            ? "scheme"
+            : node.metadata?.matchKind;
+        node.metadata = { ...node.metadata, matchKind: upgradedKind, occurrenceCount: previousCount + 1 };
+      }
+    }
+
+    const edgeKey = `${this.fileNodeId(ownerFile)}->${id}`;
+    if (this.linkEdgeKeys.has(edgeKey)) return;
+    this.linkEdgeKeys.add(edgeKey);
     this.store.addEdge({ source: this.fileNodeId(ownerFile), target: id, kind: "contains" });
   }
 

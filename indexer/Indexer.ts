@@ -3,10 +3,11 @@ import { FileScanner } from "./core/FileScanner";
 import { IncrementalCache } from "./core/IncrementalCache";
 import { LanguageRegistry } from "./core/LanguageRegistry";
 import { ParserPool } from "./core/ParserPool";
+import { scanForLinks } from "./core/UrlLinkScanner";
 import { GatewayMappingResolver } from "./config/GatewayMappingResolver";
 import { GraphConfig } from "./config/GraphConfig";
 import { GraphBuilder } from "./graph/GraphBuilder";
-import { enrichGatewayNodes } from "./graph/enrichers/GatewayEnricher";
+import { enrichGatewayNodes, enrichLinkNodes } from "./graph/enrichers/GatewayEnricher";
 import type { GraphStore } from "./graph/GraphStore";
 import type { LanguageModule } from "./languages/LanguageModule";
 import { PythonLanguageModule } from "./languages/python";
@@ -43,9 +44,15 @@ const PROGRESS_INTERVAL = 25;
  * Orchestrates the full indexing pipeline:
  *
  *   FileScanner → LanguageRegistry → ParserPool → tree-sitter AST
- *     → module.extractImports() / module.detectNodes()
+ *     → module.extractImports() / module.detectNodes() / scanForLinks()
  *     → module.resolveImport() / GraphBuilder
- *     → GraphStore → GatewayEnricher
+ *     → GraphStore → GatewayEnricher (gateways and links)
+ *
+ * `scanForLinks()` (see `core/UrlLinkScanner.ts`) is the only step that does
+ * not depend on a `LanguageModule`: it runs over the raw `sourceText`,
+ * cross-language, and uses the `range`s already returned by
+ * `extractImports()`/`detectNodes()` so it does not detect again, as a loose
+ * "link", something that already became an import or a gateway.
  *
  * Public API of the extension: `new Indexer({ projectRoot }).indexWorkspace()`.
  *
@@ -116,7 +123,8 @@ export class Indexer {
       const tree = await this.parserPool.parse(module.grammarId(filePath), sourceText);
       this.cache.set(filePath, sourceText, tree);
 
-      for (const importSpec of module.extractImports(tree, filePath, sourceText)) {
+      const importSpecs = module.extractImports(tree, filePath, sourceText);
+      for (const importSpec of importSpecs) {
         const resolved = module.resolveImport(importSpec, filePath, this.projectRoot);
         if (!resolved) continue;
 
@@ -128,8 +136,14 @@ export class Indexer {
         }
       }
 
-      for (const nodeSpec of module.detectNodes(tree, filePath, sourceText)) {
+      const nodeSpecs = module.detectNodes(tree, filePath, sourceText);
+      for (const nodeSpec of nodeSpecs) {
         builder.addDetectedNode(filePath, nodeSpec);
+      }
+
+      const excludeRanges = [...importSpecs.map((spec) => spec.range), ...nodeSpecs.map((spec) => spec.range)];
+      for (const link of scanForLinks(sourceText, excludeRanges)) {
+        builder.addLinkNode(filePath, link);
       }
 
       processed += 1;
@@ -146,6 +160,7 @@ export class Indexer {
 
     const store = builder.build();
     enrichGatewayNodes(store, gatewayResolver);
+    enrichLinkNodes(store, gatewayResolver);
     return store;
   }
 
@@ -180,13 +195,20 @@ export class Indexer {
         const tree = await this.parserPool.parse(module.grammarId(filePath), sourceText);
         this.cache.set(filePath, sourceText, tree);
 
-        for (const importSpec of module.extractImports(tree, filePath, sourceText)) {
+        const importSpecs = module.extractImports(tree, filePath, sourceText);
+        for (const importSpec of importSpecs) {
           const resolved = module.resolveImport(importSpec, filePath, this.projectRoot);
           if (resolved) builder.addImportEdge(filePath, resolved);
         }
 
-        for (const nodeSpec of module.detectNodes(tree, filePath, sourceText)) {
+        const nodeSpecs = module.detectNodes(tree, filePath, sourceText);
+        for (const nodeSpec of nodeSpecs) {
           builder.addDetectedNode(filePath, nodeSpec);
+        }
+
+        const excludeRanges = [...importSpecs.map((spec) => spec.range), ...nodeSpecs.map((spec) => spec.range)];
+        for (const link of scanForLinks(sourceText, excludeRanges)) {
+          builder.addLinkNode(filePath, link);
         }
       }
 
@@ -204,6 +226,7 @@ export class Indexer {
 
     const store = builder.build();
     enrichGatewayNodes(store, gatewayResolver);
+    enrichLinkNodes(store, gatewayResolver);
     return store;
   }
 }

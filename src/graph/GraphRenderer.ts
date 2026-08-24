@@ -822,7 +822,9 @@ export class GraphRenderer {
     // search. The search root is checked here, separately.
     if (this.searchHighlight?.rootIds.has(node.id)) return this.theme.flowRootNode;
     if (this.searchHighlight?.reachedIds.has(node.id)) return this.theme.searchMatch;
-    return node.kind === "gateway" ? this.theme.gatewayNode : this.theme.fileNode;
+    if (node.kind === "gateway") return this.theme.gatewayNode;
+    if (node.kind === "link") return this.theme.linkNode;
+    return this.theme.fileNode;
   }
 
   private createLabel(): Text {
