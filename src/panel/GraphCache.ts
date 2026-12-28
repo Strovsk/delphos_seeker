@@ -5,7 +5,7 @@ import type { SerializedGraph } from "../../indexer/graph/types";
  * Goes up whenever the graph format or the indexing logic changes, so an old
  * cache is discarded instead of wrongly reused.
  */
-const CACHE_VERSION = 1;
+const CACHE_VERSION = 2;
 
 interface CacheEnvelope {
   version: number;

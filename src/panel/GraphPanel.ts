@@ -1,6 +1,8 @@
+import * as path from "node:path";
 import * as vscode from "vscode";
-import { Indexer } from "../../indexer/Indexer";
+import type { FrameworkId } from "../../indexer/frameworks/FrameworkClassifier";
 import type { SerializedGraph } from "../../indexer/graph/types";
+import { CoreClient } from "../core/CoreClient";
 import { getWebviewContent } from "../webview/getWebviewContent";
 import { GraphCache } from "./GraphCache";
 
@@ -19,7 +21,7 @@ import { GraphCache } from "./GraphCache";
  *     index:start            indexing started (label describes the source)
  *     index:progress         progress (phase, processed, total, currentFile)
  *     graph:update           graph ready (payload: SerializedGraph,
- *     entryFilePath?)
+ *     entryFilePath?, detectedFramework?)
  *     index:error            indexing failed
  *     graph:empty            nothing in cache: invitation to drag a file
  *
@@ -46,6 +48,7 @@ export class GraphPanel {
 
   private readonly panel: vscode.WebviewPanel;
   private readonly cache: GraphCache;
+  private readonly core: CoreClient;
   private disposables: vscode.Disposable[] = [];
   private latestGraph: SerializedGraph | undefined;
   /**
@@ -54,6 +57,7 @@ export class GraphPanel {
    * view knows where to anchor even after the panel is hidden and shown again.
    */
   private latestEntryFilePath: string | undefined;
+  private latestFramework: FrameworkId | undefined;
   private webviewReady = false;
   private indexing = false;
 
@@ -96,6 +100,7 @@ export class GraphPanel {
   private constructor(panel: vscode.WebviewPanel, context: vscode.ExtensionContext) {
     this.panel = panel;
     this.cache = new GraphCache(context);
+    this.core = new CoreClient(path.join(context.extensionPath, "dist", "core"));
 
     const scriptUri = this.panel.webview.asWebviewUri(
       vscode.Uri.joinPath(context.extensionUri, "dist", "webview", "graph.js")
@@ -167,6 +172,7 @@ export class GraphPanel {
         graph: this.latestGraph,
         source: "memory",
         entryFilePath: this.latestEntryFilePath,
+        detectedFramework: this.latestFramework,
       });
       return;
     }
@@ -183,11 +189,16 @@ export class GraphPanel {
       return;
     }
 
+    const detectedFramework = await this.detectFramework(projectRoot);
+    if (this.indexing || this.latestGraph) return;
+
     this.latestGraph = cached.graph;
+    this.latestFramework = detectedFramework;
     this.post({
       type: "graph:update",
       graph: cached.graph,
       source: `full index in cache (${new Date(cached.indexedAt).toLocaleString("en-US")})`,
+      detectedFramework,
     });
   }
 
@@ -212,7 +223,6 @@ export class GraphPanel {
   public async indexFile(filePath: string): Promise<void> {
     await this.runIndexing(
       `from ${vscode.workspace.asRelativePath(filePath)}`,
-      (indexer) => indexer.indexFromFile(filePath),
       // Partial graph: caching it would overwrite the full index with a slice
       // of a single chain. `entryFilePath` is the filePath itself, the one the
       // tree view uses as its default root.
@@ -223,14 +233,11 @@ export class GraphPanel {
   public async indexEverything(): Promise<void> {
     // No entryFilePath: the whole workspace does not have a single starting
     // file, so the tree will anchor on the entry points of the graph.
-    await this.runIndexing("the whole workspace", (indexer) => indexer.indexWorkspace(), {
-      persist: true,
-    });
+    await this.runIndexing("the whole workspace", { persist: true });
   }
 
   private async runIndexing(
     label: string,
-    run: (indexer: Indexer) => Promise<{ toJSON(): SerializedGraph; nodeCount: number; edgeCount: number }>,
     options: { persist: boolean; entryFilePath?: string }
   ): Promise<void> {
     const projectRoot = this.projectRoot;
@@ -247,31 +254,44 @@ export class GraphPanel {
     this.post({ type: "index:start", label });
 
     try {
-      const indexer = new Indexer({
-        projectRoot,
-        onProgress: (progress) => this.post({ type: "index:progress", ...progress }),
-      });
-
-      const store = await run(indexer);
-      const graph = store.toJSON();
+      const { graph, detectedFramework } = await this.core.index(projectRoot, options.entryFilePath, (progress) =>
+        this.post({ type: "index:progress", ...progress })
+      );
       this.latestGraph = graph;
       this.latestEntryFilePath = options.entryFilePath;
+      this.latestFramework = detectedFramework ?? undefined;
 
-      this.post({ type: "graph:update", graph, source: label, entryFilePath: options.entryFilePath });
+      this.post({
+        type: "graph:update",
+        graph,
+        source: label,
+        entryFilePath: options.entryFilePath,
+        detectedFramework: this.latestFramework,
+      });
 
       if (options.persist) await this.cache.write(projectRoot, graph);
 
       vscode.window.setStatusBarMessage(
-        `Delphos: ${store.nodeCount} node(s), ${store.edgeCount} edge(s) indexed.`,
+        `Delphos: ${graph.nodes.length} node(s), ${graph.edges.length} edge(s) indexed.`,
         5000
       );
     } catch (error) {
+      if (GraphPanel.currentPanel !== this) return;
       console.error("Delphos: failed to index", error);
       const description = describeError(error);
       this.post({ type: "index:error", message: description });
       vscode.window.showErrorMessage(`Delphos: failed to index (${description})`);
     } finally {
       this.indexing = false;
+    }
+  }
+
+  private async detectFramework(projectRoot: string): Promise<FrameworkId | undefined> {
+    try {
+      return await this.core.detectFramework(projectRoot);
+    } catch (error) {
+      console.error("Delphos: failed to detect the framework", error);
+      return undefined;
     }
   }
 
@@ -302,6 +322,7 @@ export class GraphPanel {
   public dispose(): void {
     GraphPanel.currentPanel = undefined;
 
+    this.core.dispose();
     this.panel.dispose();
     while (this.disposables.length) {
       const disposable = this.disposables.pop();
