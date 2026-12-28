@@ -23,8 +23,11 @@ import {
   type FlowFilterOutcome,
 } from "./FlowFilter";
 import { ForceLayout, type LayoutNode } from "./ForceLayout";
+import { frameworkRoleColor } from "./frameworkRoleColors";
+import { nodeTags } from "./frameworkTags";
 import { readTheme, type GraphTheme } from "./theme";
 import { Viewport } from "./Viewport";
+import type { FrameworkId } from "../../indexer/frameworks/FrameworkClassifier";
 import type { SerializedGraph } from "./types";
 
 /**
@@ -149,6 +152,21 @@ const NODE_TEXTURE_RESOLUTION = 4;
 const RECT_TEXTURE_RESOLUTION = 8;
 
 /**
+ * Thickness of the interaction ring (hover/selection/search), in pixels of the
+ * circle's source texture (`NODE_TEXTURE_RADIUS`). Proportional to the node
+ * radius, not an absolute world value: the ring sprite uses the same scale as
+ * the fill sprite (`node.radius / NODE_TEXTURE_RADIUS`), so a fixed thickness
+ * in texture pixels guarantees a similar relative visual weight on small and
+ * large nodes, instead of vanishing on one and dominating the other.
+ */
+const RING_STROKE_CIRCLE_PX = 10;
+/**
+ * Ring thickness in rectangle mode, directly in world units: the box does not
+ * scale with the node degree, so there is no proportion to keep.
+ */
+const RING_STROKE_RECT = 4;
+
+/**
  * Cap on label resolution. Since the text in rectangle mode is scaled together
  * with the box, it also blurs when zoomed in; the resolution follows the zoom
  * in steps so the texture is not regenerated on every fraction of scroll.
@@ -231,6 +249,11 @@ export class GraphRenderer {
   private readonly world = new Container();
   private readonly edgeLayer = new Container();
   private readonly nodeLayer = new Container();
+  /**
+   * Interaction rings, in their own layer above `nodeLayer`, so the ring is
+   * always drawn over the node fill, never under it.
+   */
+  private readonly ringLayer = new Container();
   private readonly labelLayer = new Container();
 
   // These depend on the graph in the scene: they are recreated by
@@ -258,6 +281,27 @@ export class GraphRenderer {
    */
   private searchHighlight: { rootIds: Set<string>; reachedIds: Set<string> } | undefined;
   /**
+   * Framework chosen in the HUD's third select, or `undefined` with none
+   * selected ("None"). Purely a repaint preference:
+   * `node.metadata.frameworkRoles` was already computed for the three
+   * frameworks during indexing (see `FrameworkRegistry`), so changing this
+   * never reprocesses anything, it only changes the color `baseTint()` returns
+   * (same pattern as `searchHighlight`/`applyHighlight`).
+   */
+  private activeFramework: FrameworkId | undefined;
+  /**
+   * Tag filter of the collapsible panel in the top right corner:
+   * multi-selection with OR semantics (`matchAll: false`, default) or AND
+   * (`matchAll: true`), and two ways to apply it: fading the nodes outside the
+   * filter (`hideNonMatching: false`, default, same scheme as
+   * `searchHighlight`) or really hiding them (`hideNonMatching: true`). In both
+   * cases the scene is never rebuilt: only `sprite.alpha`/`sprite.visible`
+   * change (see `applyHighlight`), and hit-testing/edges/labels treat a hidden
+   * node as if it did not exist (`nodeVisible`), without taking it out of the
+   * underlying simulation.
+   */
+  private tagFilter: { tags: Set<string>; matchAll: boolean; hideNonMatching: boolean } | undefined;
+  /**
    * What is in the scene now: the whole graph or the anchored subgraph of the
    * tree. Kept so that changing the node shape does not require recomputing the
    * view.
@@ -283,9 +327,26 @@ export class GraphRenderer {
 
   private readonly circleTexture: Texture;
   private readonly rectTexture: Texture;
+  /**
+   * Interaction ring textures: only the border (no fill), aligned to the
+   * outside of the same outline as the fill sprite (see
+   * `createCircleRingTexture`/`createRectRingTexture`). Color and opacity are
+   * decided per node in `ringTint()`; the texture itself is neutral (white),
+   * like the fill ones.
+   */
+  private readonly circleRingTexture: Texture;
+  private readonly rectRingTexture: Texture;
   private readonly labelStyle: TextStyle;
   private shape: NodeShape = "circle";
   private sprites: Sprite[] = [];
+  /**
+   * One ring sprite per node, parallel to `sprites` (same index). Kept separate
+   * from the fill on purpose: that is what allows coloring the border without
+   * touching the fill's `tint` (see
+   * `spec/proposals/interaction-color-layer.md`). Invisible (`alpha: 0`) on
+   * every node without hover/selection/search.
+   */
+  private ringSprites: Sprite[] = [];
   private readonly labelSlots = new Map<number, Text>();
   private readonly labelPool: Text[] = [];
 
@@ -342,6 +403,7 @@ export class GraphRenderer {
 
     this.world.addChild(this.edgeLayer);
     this.world.addChild(this.nodeLayer);
+    this.world.addChild(this.ringLayer);
     this.app.stage.addChild(this.world);
     // labelLayer goes directly on the stage: screen coordinates, no zoom.
     this.app.stage.addChild(this.labelLayer);
@@ -349,6 +411,8 @@ export class GraphRenderer {
     this.viewport = new Viewport(this.world);
     this.circleTexture = this.createCircleTexture();
     this.rectTexture = this.createRectTexture();
+    this.circleRingTexture = this.createCircleRingTexture();
+    this.rectRingTexture = this.createRectRingTexture();
     this.labelStyle = new TextStyle({
       fontFamily: "-apple-system, BlinkMacSystemFont, Segoe UI, Ubuntu, sans-serif",
       fontSize: LABEL_FONT_SIZE,
@@ -430,6 +494,20 @@ export class GraphRenderer {
   }
 
   /**
+   * Switches the active framework in the HUD (or `undefined` for "None"). It
+   * only repaints: `node.metadata.frameworkRoles` has been computed since
+   * indexing for the three frameworks (see `FrameworkRegistry`), so there is no
+   * scene to rebuild and no data to fetch again, the same pattern as
+   * `applyFilter`/`clearFilter` for the search mark.
+   */
+  setFramework(framework: FrameworkId | undefined): void {
+    if (framework === this.activeFramework) return;
+    this.activeFramework = framework;
+    this.applyHighlight();
+    this.needsRender = true;
+  }
+
+  /**
    * Clears the search mark (color back to normal). It does not touch the scene:
    * there is nothing to undo there, since the search never touched it.
    */
@@ -440,6 +518,87 @@ export class GraphRenderer {
     this.applyHighlight();
     this.drawEdges();
     this.needsRender = true;
+  }
+
+  /**
+   * Every tag present in the loaded graph, in the same scope shown today in the
+   * details card (`nodeTags`): `#file`/`#gateway`/`#link` always, and
+   * `#<framework>_<role>` only for the framework active in the HUD now, not for
+   * all of them at once. Source of the filter panel's autocomplete.
+   */
+  availableTags(): string[] {
+    const tags = new Set<string>();
+    for (const node of this.fullGraph.nodes) {
+      const roles = node.metadata?.frameworkRoles as Partial<Record<FrameworkId, string>> | undefined;
+      for (const tag of nodeTags(node.kind, roles, this.activeFramework)) tags.add(tag);
+    }
+    return Array.from(tags).sort();
+  }
+
+  /**
+   * Applies the panel's tag filter. Same spirit as `applyFilter` (search): it
+   * does not rebuild the scene, it only repaints what is already drawn. The
+   * difference is that here the user chooses, through the "hide the rest"
+   * switch, between fading the nodes outside the filter or really hiding them
+   * (see `tagFilter`/`nodeVisible`).
+   */
+  applyTagFilter(tags: string[], options: { matchAll: boolean; hideNonMatching: boolean }): void {
+    if (tags.length === 0) {
+      this.clearTagFilter();
+      return;
+    }
+    this.tagFilter = {
+      tags: new Set(tags),
+      matchAll: options.matchAll,
+      hideNonMatching: options.hideNonMatching,
+    };
+    this.applyHighlight();
+    this.drawEdges();
+    this.needsLabelSync = true;
+    this.needsRender = true;
+  }
+
+  /**
+   * Clears the tag filter: every node shows up again, with no color or alpha
+   * coming from it.
+   */
+  clearTagFilter(): void {
+    if (!this.tagFilter) return;
+    this.tagFilter = undefined;
+    this.applyHighlight();
+    this.drawEdges();
+    this.needsLabelSync = true;
+    this.needsRender = true;
+  }
+
+  /**
+   * `true` if the node matches the tag filter active now (or if there is no
+   * filter, in which case every node "matches"). AND/OR is decided by
+   * `tagFilter.matchAll`.
+   */
+  private nodeMatchesTagFilter(node: LayoutNode): boolean {
+    if (!this.tagFilter) return true;
+    const roles = node.metadata?.frameworkRoles as Partial<Record<FrameworkId, string>> | undefined;
+    const nodeTagList = nodeTags(node.kind, roles, this.activeFramework);
+    const wanted = this.tagFilter.tags;
+    return this.tagFilter.matchAll
+      ? Array.from(wanted).every((tag) => nodeTagList.includes(tag))
+      : Array.from(wanted).some((tag) => nodeTagList.includes(tag));
+  }
+
+  /**
+   * `false` only when the tag filter is in "hide the rest" mode and the node
+   * does not match. Used by hit-testing (`nodeAt`), edges
+   * (`drawEdges`/`drawHighlightedEdges`) and labels (`updateLabels`) to treat
+   * the node as if it did not exist in the scene, without really taking it out
+   * of the underlying simulation (physics keeps running for it; it is just
+   * neither drawn nor reachable by click).
+   *
+   * In the default mode (fading) this is always `true`: the node stays
+   * clickable and drawn, only with a lower `alpha` (see `applyHighlight`).
+   */
+  private nodeVisible(node: LayoutNode): boolean {
+    return !this.tagFilter?.hideNonMatching || this.nodeMatchesTagFilter(node);
   }
 
   private setGraph(graph: SerializedGraph): void {
@@ -511,6 +670,8 @@ export class GraphRenderer {
     this.layout.destroy();
     this.circleTexture.destroy(true);
     this.rectTexture.destroy(true);
+    this.circleRingTexture.destroy(true);
+    this.rectRingTexture.destroy(true);
     this.app.destroy(true, { children: true });
   }
 
@@ -553,10 +714,14 @@ export class GraphRenderer {
 
     // The highlight mesh has the same capacity as the main one (about 150 KB
     // more) just so it never has to be reallocated when the cursor moves to
-    // another node. How many edges it will draw is decided by `mesh.size`.
+    // another node. How many edges it will draw is decided by `mesh.size`. The
+    // initial tint here is only a starting value: `drawHighlightedEdges()`
+    // rewrites `highlightMesh.shader.tint` on every call, because the same
+    // highlighted edge may come from hover (`ringHover`) or from the search
+    // chain (`ringSearchChain`): different colors, same mesh.
     const highlight = this.createEdgeMesh(
       linkCount,
-      this.theme.edgeHighlight,
+      this.theme.ringHover,
       0.85,
       this.edgeSegments
     );
@@ -657,6 +822,10 @@ export class GraphRenderer {
     for (const sprite of this.sprites) sprite.destroy();
     this.sprites = [];
     this.nodeLayer.removeChildren();
+
+    for (const ring of this.ringSprites) ring.destroy();
+    this.ringSprites = [];
+    this.ringLayer.removeChildren();
 
     this.edgeLayer.removeChildren();
     this.edgeMesh.destroy();
@@ -762,9 +931,49 @@ export class GraphRenderer {
     return texture;
   }
 
+  /**
+   * Only the border, no fill. `alignment: 1` draws the whole stroke **outside**
+   * the circle outline (the same radius as the fill sprite,
+   * `NODE_TEXTURE_RADIUS`), so the ring "hugs" the node from the outside
+   * instead of covering its background. That is what allows coloring
+   * hover/selection/search without touching the node's data color (see
+   * `ringTint`).
+   */
+  private createCircleRingTexture(): Texture {
+    const shape = new Graphics();
+    shape.lineStyle({ width: RING_STROKE_CIRCLE_PX, color: 0xffffff, alignment: 1 });
+    shape.drawCircle(NODE_TEXTURE_RADIUS, NODE_TEXTURE_RADIUS, NODE_TEXTURE_RADIUS);
+
+    const texture = this.app.renderer.generateTexture(shape, {
+      resolution: NODE_TEXTURE_RESOLUTION,
+    });
+
+    shape.destroy();
+    return texture;
+  }
+
+  /**
+   * Same reasoning as `createCircleRingTexture`, for rectangle mode: border
+   * only, aligned to the outside of the same outline as the fill box
+   * (`RECT_WIDTH`×`RECT_HEIGHT`, corners `RECT_CORNER`).
+   */
+  private createRectRingTexture(): Texture {
+    const shape = new Graphics();
+    shape.lineStyle({ width: RING_STROKE_RECT, color: 0xffffff, alignment: 1 });
+    shape.drawRoundedRect(0, 0, RECT_WIDTH, RECT_HEIGHT, RECT_CORNER);
+
+    const texture = this.app.renderer.generateTexture(shape, {
+      resolution: RECT_TEXTURE_RESOLUTION,
+    });
+
+    shape.destroy();
+    return texture;
+  }
+
   private createSprites(): void {
     const isRect = this.effectiveShape === "rect";
     const texture = isRect ? this.rectTexture : this.circleTexture;
+    const ringTexture = isRect ? this.rectRingTexture : this.circleRingTexture;
 
     for (const node of this.layout.nodes) {
       const sprite = new Sprite(texture);
@@ -777,6 +986,17 @@ export class GraphRenderer {
       sprite.tint = this.baseTint(node);
       this.nodeLayer.addChild(sprite);
       this.sprites.push(sprite);
+
+      // Same scale as the fill sprite, so the ring follows the node size, but
+      // with a separate texture, sprite and layer, so the border can be colored
+      // without touching the fill (see `ringTint`/`setRing`).
+      const ring = new Sprite(ringTexture);
+      ring.anchor.set(0.5);
+      if (isRect) ring.scale.set(1);
+      else ring.scale.set(node.radius / NODE_TEXTURE_RADIUS);
+      ring.alpha = 0; // invisible until some interaction state applies
+      this.ringLayer.addChild(ring);
+      this.ringSprites.push(ring);
     }
   }
 
@@ -815,16 +1035,64 @@ export class GraphRenderer {
     return `${name.slice(0, low)}…`;
   }
 
+  /**
+   * **Data** color of the node fill: kind and, with an active framework, role
+   * (see `frameworkRoleColors.ts`). On purpose, it does not know about hover,
+   * selection or search: those are *interaction* states and paint only the ring
+   * (`ringTint`), never the fill. See
+   * `spec/proposals/interaction-color-layer.md` for the reasoning: before this
+   * separation, search root (red) and search chain (yellow) reused the same 6
+   * colors of `frameworkColors`, so an active search could collide with the
+   * color of the framework role (e.g. red node = "this is the root" or "this is
+   * a Hook/Middleware"?).
+   */
   private baseTint(node: LayoutNode): number {
-    if (node.isFlowRoot) return this.theme.flowRootNode;
-    // `searchHighlight` never rebuilds the scene (see `applyFilter`), so
-    // `node.isFlowRoot` above still describes the root of the tree, not of the
-    // search. The search root is checked here, separately.
-    if (this.searchHighlight?.rootIds.has(node.id)) return this.theme.flowRootNode;
-    if (this.searchHighlight?.reachedIds.has(node.id)) return this.theme.searchMatch;
     if (node.kind === "gateway") return this.theme.gatewayNode;
     if (node.kind === "link") return this.theme.linkNode;
+
+    // Color by framework role: it only applies to "file" nodes (a gateway is
+    // not "a React file", it is a call inside a file, and it already returned
+    // above) and only when the role has its own color in the table (see
+    // frameworkRoleColors.ts); otherwise it falls back to the usual default
+    // blue.
+    if (this.activeFramework) {
+      const roles = node.metadata?.frameworkRoles as Partial<Record<FrameworkId, string>> | undefined;
+      const roleColor = frameworkRoleColor(this.theme, this.activeFramework, roles?.[this.activeFramework]);
+      if (roleColor !== undefined) return roleColor;
+    }
+
     return this.theme.fileNode;
+  }
+
+  /**
+   * Color and opacity of this node's interaction ring, or `undefined` when no
+   * state applies (the ring stays invisible). Only one ring per node, with
+   * priority from the most to the least "urgent":
+   *
+   *   1. hover: a momentary preview, under the cursor now.
+   *   2. selection: details card open for this node.
+   *   3. search root (`searchHighlight.rootIds`).
+   *   4. search chain (`searchHighlight.reachedIds`).
+   *   5. root of the tree/chain in the scene (`node.isFlowRoot`): reuses the
+   *      same token as the search root, since both answer the same question
+   *      ("which node anchors what I am seeing?"), one coming from the text
+   *      search and the other from the tree view.
+   *
+   * None of these touch `baseTint()`: that is the point of the separation.
+   */
+  private ringTint(
+    node: LayoutNode,
+    isHovered: boolean,
+    isSelected: boolean
+  ): { color: number; alpha: number } | undefined {
+    if (isHovered) return { color: this.theme.ringHover, alpha: 0.85 };
+    if (isSelected) return { color: this.theme.ringSelected, alpha: 1 };
+    if (this.searchHighlight?.rootIds.has(node.id)) return { color: this.theme.ringSearchRoot, alpha: 1 };
+    if (this.searchHighlight?.reachedIds.has(node.id)) {
+      return { color: this.theme.ringSearchChain, alpha: 0.85 };
+    }
+    if (node.isFlowRoot) return { color: this.theme.ringSearchRoot, alpha: 0.85 };
+    return undefined;
   }
 
   private createLabel(): Text {
@@ -867,9 +1135,14 @@ export class GraphRenderer {
     const nodes = this.layout.nodes;
     for (let i = 0; i < nodes.length; i += 1) {
       const node = nodes[i];
+      const x = node.x ?? 0;
+      const y = node.y ?? 0;
       const sprite = this.sprites[i];
-      sprite.x = node.x ?? 0;
-      sprite.y = node.y ?? 0;
+      sprite.x = x;
+      sprite.y = y;
+      const ring = this.ringSprites[i];
+      ring.x = x;
+      ring.y = y;
     }
   }
 
@@ -881,15 +1154,22 @@ export class GraphRenderer {
     const links = this.layout.links;
     const positions = this.edgePositions;
     const segments = this.edgeSegments;
+    let count = 0;
 
     for (let i = 0; i < links.length; i += 1) {
       const link = links[i];
-      const offset = i * segments * 4;
+      // Same trick as `drawHighlightedEdges`: compacts the buffer by skipping
+      // (not writing) any edge that touches a node hidden by the tag filter.
+      // Without this the line would be left "hanging", pointing to a node that
+      // vanished from the screen.
+      if (!this.nodeVisible(link.source) || !this.nodeVisible(link.target)) continue;
+      const offset = count * segments * 4;
       this.writeSegment(positions, offset, link.source.x ?? 0, link.source.y ?? 0, link.target.x ?? 0, link.target.y ?? 0);
+      count += 1;
     }
 
     this.edgeBuffer.update();
-    this.edgeMesh.size = links.length * segments * 2;
+    this.edgeMesh.size = count * segments * 2;
 
     this.drawHighlightedEdges();
   }
@@ -915,6 +1195,14 @@ export class GraphRenderer {
       return;
     }
 
+    // Same mesh for both highlight sources, but the color follows the same
+    // priority as the node ring (see `ringTint`): a node in focus
+    // (`hoveredIndex` = hover or, failing that, selection, see `focusIndex()`)
+    // wins when present; otherwise it is the search chain drawing on its own.
+    // Both come from the interaction layer (`theme.ring*`), never from the data
+    // palette (`frameworkColors`); see `interaction-color-layer.md`.
+    this.highlightMesh.shader.tint = hoveredIndex !== undefined ? this.theme.ringHover : this.theme.ringSearchChain;
+
     const links = this.layout.links;
     const positions = this.highlightPositions;
     const segments = this.edgeSegments;
@@ -922,6 +1210,7 @@ export class GraphRenderer {
 
     for (let i = 0; i < links.length; i += 1) {
       const link = links[i];
+      if (!this.nodeVisible(link.source) || !this.nodeVisible(link.target)) continue;
       const touchesHover =
         hoveredIndex !== undefined &&
         (link.source.index === hoveredIndex || link.target.index === hoveredIndex);
@@ -1024,6 +1313,7 @@ export class GraphRenderer {
       const visible: LayoutNode[] = [];
 
       for (const node of this.layout.nodes) {
+        if (!this.nodeVisible(node)) continue;
         const x = node.x ?? 0;
         const y = node.y ?? 0;
         if (x < rect.minX || x > rect.maxX || y < rect.minY || y > rect.maxY) continue;
@@ -1115,31 +1405,89 @@ export class GraphRenderer {
     for (const text of this.labelPool) text.resolution = wanted;
   }
 
+  /**
+   * Fill (`sprites`) and ring (`ringSprites`) color/opacity of every node, at
+   * once. Two fading layers coexist in the fill and combine through `Math.min`:
+   * the search one (`searchHighlight`) and the tag filter one (`tagFilter`). A
+   * node outside the searched chain **and** outside the tag filter is as faded
+   * as the stricter of the two asks. The tag filter also has a second mode
+   * (`hideNonMatching`): instead of fading, the node really disappears
+   * (`sprite.visible = false`, ring hidden too). `nodeVisible()` decides that,
+   * and edges/labels follow the same criterion in
+   * `drawEdges`/`drawHighlightedEdges`/`updateLabels`.
+   */
   private applyHighlight(): void {
-    const hoveredIndex = this.focusIndex();
+    const focusedIndex = this.focusIndex();
     const nodes = this.layout.nodes;
     const search = this.searchHighlight;
+    const hoveredId = this.hovered?.id;
+    const selectedId = this.selected?.id;
 
-    if (hoveredIndex === undefined) {
-      // No hover, but with an active search: nodes outside the marked chain
-      // become discreet (not hidden, since search does not filter) so the
-      // yellow mark stands out without rebuilding the scene.
+    if (focusedIndex === undefined) {
+      // No hover or selection, but with an active search and/or tag filter: the
+      // nodes outside them become discreet (or disappear, in "hide the rest"
+      // mode) so the highlight ring is noticeable without rebuilding the scene.
+      // The fill (`baseTint`) never changes here; only alpha, ring and, in
+      // "hide" mode, visibility.
       for (let i = 0; i < this.sprites.length; i += 1) {
         const node = nodes[i];
-        this.sprites[i].alpha = !search || search.reachedIds.has(node.id) ? 1 : 0.25;
-        this.sprites[i].tint = this.baseTint(node);
+        const sprite = this.sprites[i];
+        const matchesTag = this.nodeMatchesTagFilter(node);
+
+        if (this.tagFilter?.hideNonMatching && !matchesTag) {
+          sprite.visible = false;
+          this.ringSprites[i].alpha = 0;
+          continue;
+        }
+
+        sprite.visible = true;
+        const searchAlpha = !search || search.reachedIds.has(node.id) ? 1 : 0.25;
+        const tagAlpha = matchesTag ? 1 : 0.25;
+        sprite.alpha = Math.min(searchAlpha, tagAlpha);
+        sprite.tint = this.baseTint(node);
+        this.setRing(i, node, false, false);
       }
       return;
     }
 
-    const lit = new Set(this.layout.adjacency[hoveredIndex]);
-    lit.add(hoveredIndex);
+    const lit = new Set(this.layout.adjacency[focusedIndex]);
+    lit.add(focusedIndex);
 
     for (let i = 0; i < this.sprites.length; i += 1) {
+      const node = nodes[i];
+      const sprite = this.sprites[i];
+      const matchesTag = this.nodeMatchesTagFilter(node);
+
+      if (this.tagFilter?.hideNonMatching && !matchesTag) {
+        sprite.visible = false;
+        this.ringSprites[i].alpha = 0;
+        continue;
+      }
+
+      sprite.visible = true;
       const isLit = lit.has(i);
-      this.sprites[i].alpha = isLit ? 1 : 0.12;
-      this.sprites[i].tint = i === hoveredIndex ? this.theme.nodeHighlight : this.baseTint(nodes[i]);
+      const hoverAlpha = isLit ? 1 : 0.12;
+      const tagAlpha = matchesTag ? 1 : 0.25;
+      sprite.alpha = Math.min(hoverAlpha, tagAlpha);
+      // Fill is always the data color; hover/selection paint only the ring.
+      sprite.tint = this.baseTint(node);
+      this.setRing(i, node, node.id === hoveredId, node.id === selectedId);
     }
+  }
+
+  /**
+   * Applies the color/opacity of this node's interaction ring (`ringTint`), or
+   * hides it (`alpha: 0`) when no state applies.
+   */
+  private setRing(index: number, node: LayoutNode, isHovered: boolean, isSelected: boolean): void {
+    const ring = this.ringSprites[index];
+    const tint = this.ringTint(node, isHovered, isSelected);
+    if (!tint) {
+      ring.alpha = 0;
+      return;
+    }
+    ring.tint = tint.color;
+    ring.alpha = tint.alpha;
   }
 
   // ------------------------------------------------------------- Input
@@ -1279,7 +1627,10 @@ export class GraphRenderer {
       // point. The exact (box) test comes right after.
       const reach = Math.hypot(RECT_WIDTH, RECT_HEIGHT) / 2 + slop;
       const candidate = this.layout.find(worldX, worldY, reach);
-      if (!candidate) return undefined;
+      // A node hidden by the tag filter ("hide the rest") must not be found by
+      // click/hover: it does not exist in the scene as far as the user can see,
+      // even though physics keeps running underneath.
+      if (!candidate || !this.nodeVisible(candidate)) return undefined;
 
       const insideX = Math.abs((candidate.x ?? 0) - worldX) <= RECT_WIDTH / 2 + slop;
       const insideY = Math.abs((candidate.y ?? 0) - worldY) <= RECT_HEIGHT / 2 + slop;
@@ -1287,7 +1638,7 @@ export class GraphRenderer {
     }
 
     const candidate = this.layout.find(worldX, worldY, MAX_NODE_RADIUS + slop);
-    if (!candidate) return undefined;
+    if (!candidate || !this.nodeVisible(candidate)) return undefined;
 
     const distance = Math.hypot((candidate.x ?? 0) - worldX, (candidate.y ?? 0) - worldY);
     return distance <= candidate.radius + slop ? candidate : undefined;

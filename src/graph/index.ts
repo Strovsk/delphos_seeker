@@ -1,6 +1,8 @@
 import type { LayoutNode } from "./ForceLayout";
 import { GraphRenderer, type NodeShape, type ViewMode } from "./GraphRenderer";
+import { nodeTags } from "./frameworkTags";
 import type { GraphNodeKind, SerializedGraph } from "./types";
+import { FRAMEWORK_IDS, FRAMEWORK_LABELS, type FrameworkId } from "../../indexer/frameworks/FrameworkClassifier";
 
 /**
  * Entry point of the bundle that runs **inside the Webview**.
@@ -38,6 +40,7 @@ interface InboundMessage {
    * tree view.
    */
   entryFilePath?: string;
+  detectedFramework?: FrameworkId;
 }
 
 /**
@@ -74,6 +77,15 @@ let nodeShape: NodeShape = "circle";
  */
 let currentView: ViewMode = "tree";
 /**
+ * Framework in use, detected or chosen in the select: color by role
+ * (`component` green, `action` yellow...). `undefined` is "None": color by
+ * `kind`, as before this layer existed. Kept outside the renderer for the same
+ * reason as `nodeShape`/`currentView`: a reindex creates a new renderer, and
+ * the user's preference must not be lost with it.
+ */
+let activeFramework: FrameworkId | undefined;
+let detectedFramework: FrameworkId | undefined;
+/**
  * File that originated the current graph (see the protocol in GraphPanel):
  * default root of the tree view when (re)creating the renderer.
  */
@@ -95,6 +107,7 @@ export function renderGraph(container: HTMLElement, graph: SerializedGraph): Gra
   });
 
   renderer.setNodeShape(nodeShape);
+  renderer.setFramework(activeFramework);
   return renderer;
 }
 
@@ -190,6 +203,8 @@ function showDetails(node: LayoutNode | undefined): void {
 
   fields.textContent = "";
   setDetailField(fields, "type", KIND_LABEL[node.kind] ?? "file");
+  const roles = node.metadata?.frameworkRoles as Partial<Record<FrameworkId, string>> | undefined;
+  setDetailField(fields, "tags", nodeTags(node.kind, roles, activeFramework).join(" "));
   setDetailField(fields, "connections", formatCount(node.degree));
 
   if (node.filePath) setDetailField(fields, "path", node.filePath);
@@ -202,6 +217,10 @@ function showDetails(node: LayoutNode | undefined): void {
   for (const [key, value] of Object.entries(node.metadata ?? {})) {
     // Internal flags of the flow filter are not metadata of the code.
     if (key.startsWith("delphos")) continue;
+    // Already summarized in the "tags" field above (only the role of the active
+    // framework, formatted as `#framework_role`); showing the raw object again
+    // here would be redundant.
+    if (key === "frameworkRoles") continue;
     if (value === undefined || value === null) continue;
     setDetailField(fields, key, typeof value === "string" ? value : JSON.stringify(value));
   }
@@ -225,11 +244,17 @@ element("details-open")?.addEventListener("click", () => {
   });
 });
 
-function handleGraph(graph: SerializedGraph, entryFilePath: string | undefined): void {
+function handleGraph(
+  graph: SerializedGraph,
+  entryFilePath: string | undefined,
+  detected: FrameworkId | undefined
+): void {
   const container = element("graph-root");
   if (!container) return;
 
   lastEntryFilePath = entryFilePath;
+  detectedFramework = detected;
+  syncFramework();
 
   const nodeCount = formatCount(graph.nodes.length);
   const edgeCount = formatCount(graph.edges.length);
@@ -245,6 +270,7 @@ function handleGraph(graph: SerializedGraph, entryFilePath: string | undefined):
   }
 
   showDetails(undefined);
+  resetTagFilterUI();
   setPlaceholder("Delphos", `Drawing ${nodeCount} nodes…`, true);
   baseStatus = `${nodeCount} nodes · ${edgeCount} edges`;
   setStatus(baseStatus);
@@ -279,7 +305,7 @@ window.addEventListener("message", (event: MessageEvent) => {
 
   switch (message?.type) {
     case "graph:update":
-      if (message.graph) handleGraph(message.graph, message.entryFilePath);
+      if (message.graph) handleGraph(message.graph, message.entryFilePath, message.detectedFramework);
       break;
 
     case "graph:empty":
@@ -399,6 +425,28 @@ viewSelect?.addEventListener("change", () => {
 
 syncShapeSelectAvailability();
 
+const frameworkSelect = element<HTMLSelectElement>("framework");
+
+function syncFramework(): void {
+  if (!frameworkSelect) return;
+  const automatic = frameworkSelect.querySelector<HTMLOptionElement>('option[value="auto"]');
+  if (automatic) {
+    const label = detectedFramework ? FRAMEWORK_LABELS[detectedFramework] : "not recognized";
+    automatic.textContent = `Automatic (${label})`;
+  }
+  const value = frameworkSelect.value;
+  activeFramework = value === "auto" ? detectedFramework : FRAMEWORK_IDS.find((id) => id === value);
+}
+
+frameworkSelect?.addEventListener("change", () => {
+  syncFramework();
+  renderer?.setFramework(activeFramework);
+  // The details card (if open) shows the tag of the active framework. Without
+  // this it would be stuck at the value from when the node was selected, and
+  // would no longer match the color that just changed on screen.
+  if (detailed) showDetails(detailed);
+});
+
 const search = element<HTMLInputElement>("search");
 
 search?.addEventListener("input", () => {
@@ -417,6 +465,222 @@ search?.addEventListener("keydown", (event: KeyboardEvent) => {
     search.value = "";
     runSearch("");
   }
+});
+
+/**
+ * Collapsible panel in the top right corner.
+ *
+ * Designed to grow: the tag filter below is the first section, but the
+ * header/arrow/animation serve any new feature that lands here later. There is
+ * nothing tag-specific in this block.
+ */
+const controlPanel = element("control-panel");
+const controlPanelHeader = element("control-panel-header");
+const controlPanelToggle = element<HTMLButtonElement>("control-panel-toggle");
+let controlPanelCollapsed = false;
+
+function setControlPanelCollapsed(collapsed: boolean): void {
+  controlPanelCollapsed = collapsed;
+  controlPanel?.classList.toggle("collapsed", collapsed);
+  if (controlPanelToggle) {
+    controlPanelToggle.textContent = collapsed ? "▴" : "▾";
+    controlPanelToggle.setAttribute("aria-expanded", String(!collapsed));
+  }
+}
+
+controlPanelHeader?.addEventListener("click", () => setControlPanelCollapsed(!controlPanelCollapsed));
+
+/**
+ * Filter by tags (first feature of the panel).
+ *
+ * Each node already carries tags in the same format as the details card
+ * (`nodeTags`: `#kind` + `#framework_role` when a framework is active, see
+ * `frameworkTags.ts`). Here they become a multi-selection filter with
+ * autocomplete, in the spirit of Obsidian's tag search. Default semantics:
+ * **OR** between the chosen tags, fading (not hiding) whatever is left out; the
+ * two switches below invert each of those choices.
+ */
+let selectedTags: string[] = [];
+let tagMatchAll = false; // OR by default; "match all" turns on AND.
+let tagHideRest = false; // fades by default; "hide the rest" really hides.
+let activeSuggestionIndex = -1;
+
+function availableTagOptions(query: string): string[] {
+  if (!renderer) return [];
+  const needle = query.trim().replace(/^#/, "").toLowerCase();
+  return renderer
+    .availableTags()
+    .filter((tag) => !selectedTags.includes(tag))
+    .filter((tag) => !needle || tag.toLowerCase().includes(needle))
+    .slice(0, 8);
+}
+
+function renderTagChips(): void {
+  const chips = element("tag-chips");
+  if (!chips) return;
+
+  chips.textContent = "";
+  for (const tag of selectedTags) {
+    const chip = document.createElement("span");
+    chip.className = "tag-chip";
+
+    const label = document.createElement("span");
+    label.textContent = tag;
+
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.title = `Remove ${tag}`;
+    remove.textContent = "×";
+    remove.addEventListener("click", () => removeTag(tag));
+
+    chip.append(label, remove);
+    chips.append(chip);
+  }
+}
+
+function hideSuggestions(): void {
+  const list = element("tag-suggestions");
+  if (list) list.hidden = true;
+  activeSuggestionIndex = -1;
+}
+
+function renderSuggestions(query: string): void {
+  const list = element("tag-suggestions");
+  if (!list) return;
+
+  const options = availableTagOptions(query);
+  activeSuggestionIndex = options.length > 0 ? 0 : -1;
+  list.textContent = "";
+
+  if (options.length === 0) {
+    const empty = document.createElement("li");
+    empty.className = "empty";
+    empty.textContent = renderer ? "no tag found" : "loading…";
+    list.append(empty);
+    list.hidden = false;
+    return;
+  }
+
+  options.forEach((tag, index) => {
+    const item = document.createElement("li");
+    item.textContent = tag;
+    if (index === activeSuggestionIndex) item.classList.add("active");
+    // `mousedown`, not `click`: it fires before the input's `blur`, which would
+    // hide the list before the click gets registered.
+    item.addEventListener("mousedown", (event) => {
+      event.preventDefault();
+      addTag(tag);
+    });
+    list.append(item);
+  });
+
+  list.hidden = false;
+}
+
+function applyTagFilterFromState(): void {
+  if (!renderer) return;
+  if (selectedTags.length === 0) {
+    renderer.clearTagFilter();
+    return;
+  }
+  renderer.applyTagFilter(selectedTags, { matchAll: tagMatchAll, hideNonMatching: tagHideRest });
+}
+
+function addTag(tag: string): void {
+  const input = element<HTMLInputElement>("tag-input");
+
+  if (!selectedTags.includes(tag)) {
+    selectedTags = [...selectedTags, tag];
+    renderTagChips();
+    applyTagFilterFromState();
+  }
+
+  if (input) {
+    input.value = "";
+    input.focus();
+  }
+  renderSuggestions("");
+}
+
+function removeTag(tag: string): void {
+  selectedTags = selectedTags.filter((entry) => entry !== tag);
+  renderTagChips();
+  applyTagFilterFromState();
+}
+
+/**
+ * Clears the filter UI when the graph changes: the tags of a previous indexing
+ * run have no reason to survive a new one.
+ */
+function resetTagFilterUI(): void {
+  selectedTags = [];
+  renderTagChips();
+  hideSuggestions();
+  const input = element<HTMLInputElement>("tag-input");
+  if (input) input.value = "";
+}
+
+const tagInput = element<HTMLInputElement>("tag-input");
+
+tagInput?.addEventListener("input", () => renderSuggestions(tagInput.value));
+tagInput?.addEventListener("focus", () => renderSuggestions(tagInput.value));
+tagInput?.addEventListener("blur", () => {
+  // Small delay: a click on a suggestion fires blur before the `mousedown`
+  // handler runs; if the list disappeared right away it would never arrive.
+  window.setTimeout(() => hideSuggestions(), 120);
+});
+
+tagInput?.addEventListener("keydown", (event: KeyboardEvent) => {
+  const list = element("tag-suggestions");
+  const items = list ? Array.from(list.querySelectorAll<HTMLLIElement>("li:not(.empty)")) : [];
+
+  if (event.key === "ArrowDown") {
+    event.preventDefault();
+    if (items.length === 0) return;
+    activeSuggestionIndex = (activeSuggestionIndex + 1) % items.length;
+    items.forEach((item, index) => item.classList.toggle("active", index === activeSuggestionIndex));
+    return;
+  }
+
+  if (event.key === "ArrowUp") {
+    event.preventDefault();
+    if (items.length === 0) return;
+    activeSuggestionIndex = (activeSuggestionIndex - 1 + items.length) % items.length;
+    items.forEach((item, index) => item.classList.toggle("active", index === activeSuggestionIndex));
+    return;
+  }
+
+  if (event.key === "Enter") {
+    event.preventDefault();
+    if (activeSuggestionIndex >= 0 && items[activeSuggestionIndex]) {
+      addTag(items[activeSuggestionIndex].textContent ?? "");
+      return;
+    }
+    const typed = tagInput.value.trim();
+    if (typed) addTag(typed.startsWith("#") ? typed : `#${typed}`);
+    return;
+  }
+
+  if (event.key === "Escape") {
+    hideSuggestions();
+    return;
+  }
+
+  // Backspace with an empty field removes the last chip, the same shortcut
+  // multi-selection tag fields usually have (Obsidian itself included).
+  if (event.key === "Backspace" && tagInput.value === "" && selectedTags.length > 0) {
+    removeTag(selectedTags[selectedTags.length - 1]);
+  }
+});
+
+element<HTMLInputElement>("tag-match-all")?.addEventListener("change", (event) => {
+  tagMatchAll = (event.currentTarget as HTMLInputElement).checked;
+  applyTagFilterFromState();
+});
+
+element<HTMLInputElement>("tag-hide-rest")?.addEventListener("change", (event) => {
+  tagHideRest = (event.currentTarget as HTMLInputElement).checked;
+  applyTagFilterFromState();
 });
 
 /**

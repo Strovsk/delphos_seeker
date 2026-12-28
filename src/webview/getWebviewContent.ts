@@ -1,3 +1,5 @@
+import { FRAMEWORK_IDS, FRAMEWORK_LABELS } from "../../indexer/frameworks/FrameworkClassifier";
+
 /**
  * Generates the HTML of the graph Webview.
  *
@@ -48,6 +50,182 @@ export function getWebviewContent(cspSource: string, scriptUri: string): string 
          screen, and without this the "Index all" button would be unclickable
          exactly when it is what the user needs. */
       z-index: 5;
+      /* Reserves the width of #control-panel (top right corner) + its
+         margin, so the HUD content never flows under it. Instead of
+         overlapping, it wraps first (flex-wrap above). */
+      padding-right: 17rem;
+    }
+    /* Floating panel in the top right corner. Designed to grow: the tag
+       filter is the first section, but the header/collapse serves any new
+       feature that lands here later. Reserves space in #hud (padding-right
+       below) so the HUD content never flows under it. */
+    #control-panel {
+      position: absolute;
+      top: 10px;
+      right: 12px;
+      z-index: 6;
+      width: 15.5rem;
+      max-width: calc(100% - 24px);
+      border-radius: 6px;
+      background: var(--vscode-editorWidget-background, rgba(40, 40, 40, 0.98));
+      color: var(--vscode-editorWidget-foreground, var(--vscode-foreground));
+      border: 1px solid var(--vscode-editorWidget-border, rgba(127, 127, 127, 0.35));
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+      font-size: 11px;
+      overflow: hidden;
+      pointer-events: auto;
+    }
+    #control-panel-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 10px;
+      cursor: pointer;
+      user-select: none;
+    }
+    #control-panel-title {
+      font-size: 12px;
+      font-weight: 600;
+    }
+    #control-panel-toggle {
+      flex: none;
+      font: inherit;
+      line-height: 1;
+      padding: 2px 6px;
+      cursor: pointer;
+      color: inherit;
+      background: transparent;
+      border: none;
+      opacity: 0.7;
+    }
+    #control-panel-toggle:hover {
+      opacity: 1;
+    }
+    /* grid-template-rows 1fr <-> 0fr trick: animates to the real height of
+       the content without having to know it beforehand, the classic problem
+       of animating with max-height. Supported in any recent Chromium, which
+       is the engine of the VS Code Webview. */
+    #control-panel-body-wrap {
+      display: grid;
+      grid-template-rows: 1fr;
+      transition: grid-template-rows 220ms ease;
+    }
+    #control-panel.collapsed #control-panel-body-wrap {
+      grid-template-rows: 0fr;
+    }
+    #control-panel-body {
+      min-height: 0;
+      overflow: hidden;
+      padding: 0 10px 10px 10px;
+      border-top: 1px solid var(--vscode-editorWidget-border, rgba(127, 127, 127, 0.25));
+    }
+    .panel-section-title {
+      margin: 10px 0 6px 0;
+      opacity: 0.6;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      font-size: 10px;
+    }
+    #tag-input-wrap {
+      position: relative;
+    }
+    #tag-input {
+      width: 100%;
+      box-sizing: border-box;
+      font: inherit;
+      color: var(--vscode-input-foreground, var(--vscode-foreground));
+      background: var(--vscode-input-background, rgba(127, 127, 127, 0.12));
+      border: 1px solid var(--vscode-input-border, transparent);
+      border-radius: 3px;
+      padding: 4px 8px;
+    }
+    #tag-input::placeholder {
+      color: var(--vscode-input-placeholderForeground, inherit);
+      opacity: 0.7;
+    }
+    #tag-input:focus {
+      outline: 1px solid var(--vscode-focusBorder, #007fd4);
+      outline-offset: -1px;
+    }
+    #tag-suggestions {
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: calc(100% + 3px);
+      z-index: 7;
+      margin: 0;
+      padding: 3px;
+      list-style: none;
+      max-height: 11rem;
+      overflow-y: auto;
+      background: var(--vscode-dropdown-background, #252526);
+      color: var(--vscode-dropdown-foreground, var(--vscode-foreground));
+      border: 1px solid var(--vscode-dropdown-border, rgba(127, 127, 127, 0.35));
+      border-radius: 4px;
+      box-shadow: 0 4px 10px rgba(0, 0, 0, 0.35);
+    }
+    #tag-suggestions[hidden] {
+      display: none;
+    }
+    #tag-suggestions li {
+      padding: 4px 7px;
+      border-radius: 3px;
+      cursor: pointer;
+      font-variant-numeric: tabular-nums;
+    }
+    #tag-suggestions li.active,
+    #tag-suggestions li:hover {
+      background: var(--vscode-list-hoverBackground, rgba(255, 255, 255, 0.08));
+    }
+    #tag-suggestions li.empty {
+      opacity: 0.6;
+      cursor: default;
+    }
+    #tag-suggestions li.empty:hover {
+      background: none;
+    }
+    #tag-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+    }
+    #tag-chips:not(:empty) {
+      margin-top: 8px;
+    }
+    .tag-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 4px 2px 8px;
+      border-radius: 999px;
+      background: var(--vscode-badge-background, rgba(127, 127, 127, 0.25));
+      color: var(--vscode-badge-foreground, var(--vscode-foreground));
+      font-variant-numeric: tabular-nums;
+    }
+    .tag-chip button {
+      font: inherit;
+      line-height: 1;
+      padding: 1px 4px;
+      cursor: pointer;
+      color: inherit;
+      background: transparent;
+      border: none;
+      opacity: 0.7;
+    }
+    .tag-chip button:hover {
+      opacity: 1;
+    }
+    .panel-check {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-top: 8px;
+      cursor: pointer;
+    }
+    .panel-check input {
+      margin: 0;
+      cursor: pointer;
     }
     #hud input {
       pointer-events: auto;
@@ -275,12 +453,48 @@ export function getWebviewContent(cspSource: string, scriptUri: string): string 
       <option value="circle">Circle</option>
       <option value="rect">Rectangle</option>
     </select>
+    <select id="framework" title="Labeling module">
+      <option value="auto" selected>Automatic</option>
+      <option value="">None</option>
+      ${FRAMEWORK_IDS.map((id) => `<option value="${id}">${FRAMEWORK_LABELS[id]}</option>`).join("\n      ")}
+    </select>
     <span id="hud-status">loading…</span>
     <button id="btn-index-all" type="button" title="Scans the whole repository and keeps it in cache">Index all</button>
     <button id="btn-fit" type="button">Fit to screen</button>
     <button id="btn-reheat" type="button">Rearrange</button>
     <span id="hud-hint">wheel = zoom · drag = move · click a node = see details</span>
   </div>
+
+  <aside id="control-panel">
+    <div id="control-panel-header">
+      <span id="control-panel-title">Filters</span>
+      <button id="control-panel-toggle" type="button" title="Collapse/expand panel" aria-expanded="true">▾</button>
+    </div>
+    <div id="control-panel-body-wrap">
+      <div id="control-panel-body">
+        <div class="panel-section-title">Tags</div>
+        <div id="tag-input-wrap">
+          <input
+            id="tag-input"
+            type="text"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="#tag"
+          />
+          <ul id="tag-suggestions" hidden></ul>
+        </div>
+        <div id="tag-chips"></div>
+        <label class="panel-check">
+          <input type="checkbox" id="tag-match-all" />
+          match all (AND)
+        </label>
+        <label class="panel-check">
+          <input type="checkbox" id="tag-hide-rest" />
+          hide the rest
+        </label>
+      </div>
+    </div>
+  </aside>
 
   <div id="dropzone">
     <div>

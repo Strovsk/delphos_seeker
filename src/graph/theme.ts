@@ -19,18 +19,61 @@ export interface GraphTheme {
    * already used for root/highlight.
    */
   linkNode: number;
-  flowRootNode: number;
   edge: number;
-  edgeHighlight: number;
-  nodeHighlight: number;
-  /**
-   * Color of the nodes marked by an active search (the root still uses
-   * `flowRootNode`, red). Yellow, like `edgeHighlight`/`nodeHighlight`, but a
-   * separate field because the search mark persists while hover only lasts a
-   * moment, and one day the two may diverge in color.
-   */
-  searchMatch: number;
   label: number;
+  /**
+   * **Interaction** layer (hover, selection, search); see
+   * `spec/proposals/interaction-color-layer.md`. On purpose, none of these come
+   * from `--vscode-charts-*`: that is the same palette `frameworkColors` uses
+   * to color the node's *data* (kind/role), and reusing it here is what made
+   * red node = "this is a Hook/Middleware" compete with red node = "this is the
+   * search root". These 4 come from the token family VS Code itself uses for
+   * focus/selection/search results, designed to stay visible over any content
+   * and not to encode data, so by construction they cannot clash with
+   * `frameworkColors`. They are applied only to the interaction ring
+   * (`GraphRenderer.ringTint`/`ringSprites`), never to the node fill
+   * (`baseTint`).
+   */
+  /** Hover ring: node under the cursor now, a momentary preview. */
+  ringHover: number;
+  /**
+   * Selection ring: node with the details card open. Same token as hover
+   * (`--vscode-focusBorder`); the difference is in the opacity/weight of the
+   * ring, not in the color, so as not to depend on a second token with no
+   * guaranteed contrast in every theme.
+   */
+  ringSelected: number;
+  /**
+   * Ring of the root of a chain: both the root of the text search and the root
+   * that anchors the tree view (`LayoutNode.isFlowRoot`). Both answer the same
+   * question ("which node anchors what I am seeing?"), one coming from the
+   * search, the other from the view. Token of the "current match" in VS Code's
+   * native search.
+   */
+  ringSearchRoot: number;
+  /**
+   * Ring of the nodes reached by an active search (other than the root). Token
+   * of the "other matches" in VS Code's native search: the same root/chain pair
+   * the app already models, borrowed from VS Code instead of invented.
+   */
+  ringSearchChain: number;
+  /**
+   * The 6 chromatic colors of `--vscode-charts-*` available in the theme, named
+   * by hue instead of by role. What each one represents is decided by
+   * `src/graph/frameworkRoleColors.ts` (framework role -> hue), not by this
+   * file. It reuses the same 6 already used above for
+   * `fileNode`/`gatewayNode`/`linkNode`, only named for generic use. Only the
+   * *data* layer uses this palette; the interaction layer (above) uses another
+   * family on purpose.
+   */
+  frameworkColors: {
+    red: number;
+    blue: number;
+    yellow: number;
+    orange: number;
+    green: number;
+    purple: number;
+  };
 }
 
 /**
@@ -75,13 +118,25 @@ export function readTheme(): GraphTheme {
     fileNode: cssVarColor("--vscode-charts-blue", 0x3794ff),
     gatewayNode: cssVarColor("--vscode-charts-orange", 0xd18616),
     linkNode: cssVarColor("--vscode-charts-purple", 0xb180d7),
-    // Root of the flow search. Red by explicit request, and it is easy to tell
-    // apart from the hover yellow and the gateway orange.
-    flowRootNode: cssVarColor("--vscode-charts-red", 0xf14c4c),
     edge: cssVarColor("--vscode-foreground", 0xcccccc),
-    edgeHighlight: cssVarColor("--vscode-charts-yellow", 0xe2c08d),
-    nodeHighlight: cssVarColor("--vscode-charts-yellow", 0xe2c08d),
-    searchMatch: cssVarColor("--vscode-charts-yellow", 0xe2c08d),
     label: cssVarColor("--vscode-foreground", 0xcccccc),
+    // Interaction layer: a token family separate from the data one (see the
+    // comment in `GraphTheme` above). Fallbacks chosen to stay reasonable in
+    // themes that do not define the token (common for the
+    // `editor.findMatch*Border` ones, left transparent by several themes): they
+    // fall back to the same tones `flowRootNode`/`searchMatch` used before this
+    // layer existed.
+    ringHover: cssVarColor("--vscode-focusBorder", 0x007fd4),
+    ringSelected: cssVarColor("--vscode-focusBorder", 0x007fd4),
+    ringSearchRoot: cssVarColor("--vscode-editor-findMatchBorder", 0xf14c4c),
+    ringSearchChain: cssVarColor("--vscode-editor-findMatchHighlightBorder", 0xe2c08d),
+    frameworkColors: {
+      red: cssVarColor("--vscode-charts-red", 0xf14c4c),
+      blue: cssVarColor("--vscode-charts-blue", 0x3794ff),
+      yellow: cssVarColor("--vscode-charts-yellow", 0xe2c08d),
+      orange: cssVarColor("--vscode-charts-orange", 0xd18616),
+      green: cssVarColor("--vscode-charts-green", 0x89d185),
+      purple: cssVarColor("--vscode-charts-purple", 0xb180d7),
+    },
   };
 }
