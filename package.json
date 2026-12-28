@@ -57,7 +57,7 @@
         {
           "command": "delphos.graphFromFile",
           "group": "navigation@99",
-          "when": "resourceExtname =~ /\\.(ts|tsx|mts|cts|js|jsx|mjs|cjs|py)$/"
+          "when": "resourceExtname =~ /\\.(ts|tsx|mts|cts|js|jsx|mjs|cjs|py|php)$/"
         }
       ],
       "editor/title/context": [
@@ -69,8 +69,9 @@
     }
   },
   "scripts": {
-    "vscode:prepublish": "npm run build",
+    "vscode:prepublish": "npm run build:core && npm run build",
     "build": "node esbuild.js --production",
+    "build:core": "node scripts/build-core.js",
     "watch": "node esbuild.js --watch",
     "compile": "tsc -noEmit -p ./",
     "lint": "eslint src indexer --ext ts"

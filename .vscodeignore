@@ -1,6 +1,8 @@
 .vscode/**
 src/**
 indexer/**
+core/**
+scripts/**
 spec/**
 esbuild.js
 tsconfig.json

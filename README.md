@@ -15,6 +15,7 @@ For architectural decisions, project structure and roadmap, see
 
    ```bash
    npm install
+   npm run build:core # compiles the Rust core (needs cargo and gcc)
    npm run watch     # compiles in watch mode (esbuild), leave it running
    ```
 

@@ -1,0 +1,24 @@
+[package]
+name = "delphos-core"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+fancy-regex = "0.14"
+pathdiff = "0.2"
+rayon = "1"
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+streaming-iterator = "0.1"
+tree-sitter = "0.25"
+tree-sitter-php = "0.24"
+tree-sitter-python = "0.23"
+tree-sitter-typescript = "0.23"
+url = "2"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
