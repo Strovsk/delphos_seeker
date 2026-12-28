@@ -9,7 +9,9 @@ import { GraphConfig } from "./config/GraphConfig";
 import { GraphBuilder } from "./graph/GraphBuilder";
 import { enrichGatewayNodes, enrichLinkNodes } from "./graph/enrichers/GatewayEnricher";
 import type { GraphStore } from "./graph/GraphStore";
+import { FrameworkRegistry } from "./frameworks/FrameworkRegistry";
 import type { LanguageModule } from "./languages/LanguageModule";
+import { PhpLanguageModule } from "./languages/php";
 import { PythonLanguageModule } from "./languages/python";
 import { TypeScriptLanguageModule } from "./languages/typescript";
 
@@ -46,6 +48,7 @@ const PROGRESS_INTERVAL = 25;
  *   FileScanner → LanguageRegistry → ParserPool → tree-sitter AST
  *     → module.extractImports() / module.detectNodes() / scanForLinks()
  *     → module.resolveImport() / GraphBuilder
+ *     → FrameworkRegistry.classifyAll() (role layer per framework)
  *     → GraphStore → GatewayEnricher (gateways and links)
  *
  * `scanForLinks()` (see `core/UrlLinkScanner.ts`) is the only step that does
@@ -53,6 +56,13 @@ const PROGRESS_INTERVAL = 25;
  * cross-language, and uses the `range`s already returned by
  * `extractImports()`/`detectNodes()` so it does not detect again, as a loose
  * "link", something that already became an import or a gateway.
+ *
+ * `FrameworkRegistry.classifyAll()` (see `frameworks/`) runs right after
+ * `builder.addFileNode()`, also over the `sourceText` already in memory, for
+ * the same reason as `scanForLinks()`: it is the only point where the raw text
+ * is still available without extra I/O. Unlike `scanForLinks()`, it does not
+ * depend on import/gateway `range`s, only on the file path and (sometimes) on
+ * the first line of the text.
  *
  * Public API of the extension: `new Indexer({ projectRoot }).indexWorkspace()`.
  *
@@ -70,6 +80,7 @@ export class Indexer {
   private readonly registry = new LanguageRegistry();
   private readonly parserPool = new ParserPool();
   private readonly cache = new IncrementalCache();
+  private readonly frameworks = new FrameworkRegistry();
   private readonly projectRoot: string;
   private readonly onProgress?: (progress: IndexProgress) => void;
 
@@ -78,6 +89,7 @@ export class Indexer {
     this.onProgress = options.onProgress;
     this.registry.register(new TypeScriptLanguageModule(this.projectRoot));
     this.registry.register(new PythonLanguageModule(this.projectRoot));
+    this.registry.register(new PhpLanguageModule());
     // GoLanguageModule is not registered yet: Go support is [future].
   }
 
@@ -119,6 +131,8 @@ export class Indexer {
         // node instead of taking down the whole indexing run.
         continue;
       }
+
+      builder.setFrameworkRoles(filePath, this.frameworks.classifyAll(filePath, this.projectRoot, sourceText));
 
       const tree = await this.parserPool.parse(module.grammarId(filePath), sourceText);
       this.cache.set(filePath, sourceText, tree);
@@ -190,6 +204,11 @@ export class Indexer {
       builder.addFileNode(filePath, this.projectRoot);
 
       const sourceText = await fs.readFile(filePath, "utf8");
+
+      // Outside the cache `if` on purpose: this is path + (sometimes) the first
+      // line of the file and does not need tree-sitter to reparse anything.
+      // Reusing the old tree should not mean losing the node's framework role.
+      builder.setFrameworkRoles(filePath, this.frameworks.classifyAll(filePath, this.projectRoot, sourceText));
 
       if (this.cache.hasChanged(filePath, sourceText)) {
         const tree = await this.parserPool.parse(module.grammarId(filePath), sourceText);

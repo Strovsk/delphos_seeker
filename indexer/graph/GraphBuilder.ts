@@ -1,6 +1,7 @@
 import * as path from "node:path";
 import type { NodeSpec } from "../languages/LanguageModule";
 import { normalizeLinkUrl, type DetectedLink } from "../core/UrlLinkScanner";
+import type { FrameworkId } from "../frameworks/FrameworkClassifier";
 import { GraphStore } from "./GraphStore";
 import type { GraphNode } from "./types";
 
@@ -33,6 +34,22 @@ export class GraphBuilder {
       label: path.relative(projectRoot, filePath),
       filePath,
     });
+  }
+
+  /**
+   * Stores the result of `FrameworkRegistry.classifyAll()` on the matching
+   * "file" node as `metadata.frameworkRoles`, later read by `GraphRenderer`
+   * (`baseTint`) to pick the color according to the framework selected in the
+   * HUD (see `spec/proposals/framework-node-coloring.md`). Called right after
+   * `addFileNode()` for the same file: "processing after the record is built"
+   * is satisfied by decorating the freshly created node, not by a second pass
+   * over the whole `GraphStore`.
+   */
+  setFrameworkRoles(filePath: string, roles: Partial<Record<FrameworkId, string>>): void {
+    if (Object.keys(roles).length === 0) return;
+    const node = this.store.getNode(this.fileNodeId(filePath));
+    if (!node) return;
+    node.metadata = { ...node.metadata, frameworkRoles: roles };
   }
 
   addImportEdge(fromFile: string, toFile: string): void {
