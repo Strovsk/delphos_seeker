@@ -7,7 +7,10 @@ export interface ScanOptions {
   extensions?: string[];
 }
 
-const ALWAYS_IGNORED_DIRS = new Set([".git", "node_modules", ".vscode-test"]);
+// "vendor" came in together with PhpLanguageModule (see
+// indexer/languages/php/index.ts): it is Composer's node_modules, with the same
+// volume of generated files that should not become nodes.
+const ALWAYS_IGNORED_DIRS = new Set([".git", "node_modules", "vendor", ".vscode-test"]);
 
 /**
  * Walks the repository collecting file paths, respecting (in a simplified way)
