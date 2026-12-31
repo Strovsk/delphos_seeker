@@ -65,19 +65,25 @@ jobs:
     strategy:
       matrix:
         include:
-          - { system: linux-x64, runner: ubuntu-24.04 }
-          - { system: linux-arm64, runner: ubuntu-24.04-arm }
-          - { system: darwin-arm64, runner: macos-15 }
-          - { system: darwin-x64, runner: macos-15-intel }
+          - { system: linux-x64, runner: ubuntu-24.04, target: x86_64-unknown-linux-gnu }
+          - { system: linux-arm64, runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu }
+          - { system: darwin-arm64, runner: macos-15, target: aarch64-apple-darwin }
+          - { system: darwin-x64, runner: macos-15, target: x86_64-apple-darwin }
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v7
       - name: Build
         working-directory: core
-        run: cargo build --release --locked
+        run: |
+          rustup target add ${{ matrix.target }}
+          cargo build --release --locked --target ${{ matrix.target }}
       - name: Check that it starts
-        run: core/target/release/delphos-core < /dev/null
-      - run: cp core/target/release/delphos-core delphos-core-${{ matrix.system }}
+        if: matrix.system != 'darwin-x64'
+        run: core/target/${{ matrix.target }}/release/delphos-core < /dev/null
+      - name: Check the architecture
+        if: matrix.system == 'darwin-x64'
+        run: lipo core/target/${{ matrix.target }}/release/delphos-core -verify_arch x86_64
+      - run: cp core/target/${{ matrix.target }}/release/delphos-core delphos-core-${{ matrix.system }}
       - uses: actions/upload-artifact@v7
         with:
           name: delphos-core-${{ matrix.system }}
