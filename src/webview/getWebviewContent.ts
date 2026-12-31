@@ -11,7 +11,7 @@ import { FRAMEWORK_IDS, FRAMEWORK_LABELS } from "../../indexer/frameworks/Framew
  */
 export function getWebviewContent(cspSource: string, scriptUri: string): string {
   return /* html */ `<!DOCTYPE html>
-<html lang="pt-br">
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta
@@ -438,7 +438,7 @@ export function getWebviewContent(cspSource: string, scriptUri: string): string 
   <div id="graph-root"></div>
 
   <div id="hud">
-    <select id="view" title="View type">
+    <select id="view" title="View">
       <option value="tree" selected>Tree</option>
       <option value="graph">Graph</option>
     </select>
@@ -447,28 +447,28 @@ export function getWebviewContent(cspSource: string, scriptUri: string): string 
       type="search"
       autocomplete="off"
       spellcheck="false"
-      placeholder="filter by import chain: e.g. src/app/myPage/page"
+      placeholder="filter by import chain, e.g. src/app/myPage/page"
     />
     <select id="shape" title="Node shape">
       <option value="circle">Circle</option>
       <option value="rect">Rectangle</option>
     </select>
-    <select id="framework" title="Labeling module">
+    <select id="framework" title="Tagging module">
       <option value="auto" selected>Automatic</option>
       <option value="">None</option>
       ${FRAMEWORK_IDS.map((id) => `<option value="${id}">${FRAMEWORK_LABELS[id]}</option>`).join("\n      ")}
     </select>
     <span id="hud-status">loading…</span>
-    <button id="btn-index-all" type="button" title="Scans the whole repository and keeps it in cache">Index all</button>
+    <button id="btn-index-all" type="button" title="Scan the whole repository and cache the result">Index everything</button>
     <button id="btn-fit" type="button">Fit to screen</button>
     <button id="btn-reheat" type="button">Rearrange</button>
-    <span id="hud-hint">wheel = zoom · drag = move · click a node = see details</span>
+    <span id="hud-hint">wheel = zoom · drag = move · click a node = details</span>
   </div>
 
   <aside id="control-panel">
     <div id="control-panel-header">
       <span id="control-panel-title">Filters</span>
-      <button id="control-panel-toggle" type="button" title="Collapse/expand panel" aria-expanded="true">▾</button>
+      <button id="control-panel-toggle" type="button" title="Collapse or expand the panel" aria-expanded="true">▾</button>
     </div>
     <div id="control-panel-body-wrap">
       <div id="control-panel-body">
@@ -500,7 +500,7 @@ export function getWebviewContent(cspSource: string, scriptUri: string): string 
     <div>
       <strong>Hold Shift</strong> and drop the file here<br />
       <span class="dropzone-note">
-        without Shift, VS Code opens the file in the editor instead of handing it to the panel
+        without Shift, VS Code opens the file in the editor instead
       </span>
     </div>
   </div>
@@ -519,7 +519,7 @@ export function getWebviewContent(cspSource: string, scriptUri: string): string 
     <div>
       <div class="dot"></div>
       <h1 id="placeholder-title">Delphos</h1>
-      <p id="placeholder-body">Right-click a file in the Explorer → "Delphos: Graph from this file". Or drag the file here while holding Shift.</p>
+      <p id="placeholder-body">Right-click a file in the Explorer → "Graph from this file". Or drag a file here while holding Shift.</p>
     </div>
   </div>
 

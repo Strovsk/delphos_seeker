@@ -112,6 +112,20 @@ delphos_seeker/
     └── parser/                    # @deprecated, shim for indexer/ (compat)
 ```
 
+## Call tree panel
+
+`src/callsPanel/` (host) and `src/calls/` (Webview, React) form the main panel, with three views: Tree, Layers and
+Gravity. The PixiJS graph (`src/panel/` and `src/graph/`) remains available through its own commands, for imports,
+gateways, links and tags.
+
+- `CallsPanel` follows the active file in the editor, answers the Webview's requests (`src/calls/protocol.ts`) and
+  keeps the preferences in `globalState`. The panel's column stays locked, so files do not open on top of it.
+- `CallProject` keeps the project open in the Rust core (`openProject`, `flows`) and reports what changed on disk
+  (`filesChanged`). Gravity uses `index`, requested only when that view is opened.
+- `gitChanges.ts` reads the changed files through the `vscode.git` extension.
+- The look is black and white, with thin strokes. Flows are told apart by shape (`FlowMark`), not by color.
+- The interface texts live in `src/calls/en.json`.
+
 ## Data flow
 
 ```

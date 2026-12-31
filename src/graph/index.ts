@@ -53,11 +53,11 @@ interface InboundMessage {
  * written on screen.
  */
 const DROP_HINT =
-  'Right-click a file in the Explorer → "Delphos: Graph from this file". ' +
-  "Or drag the file here while holding Shift.";
+  'Right-click a file in the Explorer → "Graph from this file". ' +
+  "Or drag a file here while holding Shift.";
 
 function formatCount(value: number): string {
-  return value.toLocaleString("pt-BR");
+  return value.toLocaleString("en");
 }
 
 const vscode = acquireVsCodeApi();
@@ -226,7 +226,7 @@ function showDetails(node: LayoutNode | undefined): void {
   }
 
   open.disabled = !node.filePath;
-  open.textContent = node.filePath ? "Open file" : "No associated file";
+  open.textContent = node.filePath ? "Open file" : "No file";
 }
 
 element("details-close")?.addEventListener("click", () => {
@@ -262,7 +262,7 @@ function handleGraph(
   if (graph.nodes.length === 0) {
     setPlaceholder(
       "Nothing to draw",
-      "Indexing finished without finding TypeScript or Python files in this workspace.",
+      "Indexing finished without finding code files in this workspace.",
       true
     );
     setStatus("0 nodes");
@@ -288,7 +288,7 @@ function handleGraph(
         renderGraph(container, graph);
         setPlaceholder("", "", false);
       } catch (error) {
-        console.error("Delphos: failed to render the graph", error);
+        console.error("Delphos: could not render the graph", error);
         setPlaceholder(
           "Could not render",
           error instanceof Error ? error.message || String(error) : String(error),
@@ -339,8 +339,8 @@ window.addEventListener("message", (event: MessageEvent) => {
 
     case "index:error":
       setPlaceholder(
-        "Could not index",
-        message.message ?? "Unknown error. See the extension console.",
+        "Indexing failed",
+        message.message ?? "Unknown error. Check the extension console.",
         true
       );
       setStatus("error");
@@ -555,7 +555,7 @@ function renderSuggestions(query: string): void {
   if (options.length === 0) {
     const empty = document.createElement("li");
     empty.className = "empty";
-    empty.textContent = renderer ? "no tag found" : "loading…";
+    empty.textContent = renderer ? "no tags found" : "loading…";
     list.append(empty);
     list.hidden = false;
     return;
@@ -751,8 +751,7 @@ window.addEventListener("drop", (event: DragEvent) => {
   if (!uri) {
     setPlaceholder(
       "Could not read the file",
-      "The drop did not include the file path. This happens with files from outside " +
-        "the editor, which the Webview is not allowed to resolve. " +
+      "The drop did not include the file path. This happens with files from outside the editor. " +
         DROP_HINT,
       true
     );

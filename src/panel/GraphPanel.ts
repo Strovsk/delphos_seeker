@@ -197,7 +197,7 @@ export class GraphPanel {
     this.post({
       type: "graph:update",
       graph: cached.graph,
-      source: `full index in cache (${new Date(cached.indexedAt).toLocaleString("en-US")})`,
+      source: `full index from cache (${new Date(cached.indexedAt).toLocaleString("en")})`,
       detectedFramework,
     });
   }
@@ -205,7 +205,7 @@ export class GraphPanel {
   private async indexFromDroppedUri(rawUri: string): Promise<void> {
     const projectRoot = this.projectRoot;
     if (!projectRoot) {
-      this.post({ type: "index:error", message: "Open a folder/workspace before indexing." });
+      this.post({ type: "index:error", message: "Open a folder before indexing." });
       return;
     }
 
@@ -213,7 +213,7 @@ export class GraphPanel {
     try {
       filePath = vscode.Uri.parse(rawUri).fsPath;
     } catch {
-      this.post({ type: "index:error", message: `Could not understand the dropped file (${rawUri}).` });
+      this.post({ type: "index:error", message: `Could not read the dropped file (${rawUri}).` });
       return;
     }
 
@@ -242,7 +242,7 @@ export class GraphPanel {
   ): Promise<void> {
     const projectRoot = this.projectRoot;
     if (!projectRoot) {
-      this.post({ type: "index:error", message: "Open a folder/workspace to index." });
+      this.post({ type: "index:error", message: "Open a folder to index." });
       return;
     }
 
@@ -272,15 +272,15 @@ export class GraphPanel {
       if (options.persist) await this.cache.write(projectRoot, graph);
 
       vscode.window.setStatusBarMessage(
-        `Delphos: ${graph.nodes.length} node(s), ${graph.edges.length} edge(s) indexed.`,
+        `Delphos: ${graph.nodes.length} nodes, ${graph.edges.length} edges indexed.`,
         5000
       );
     } catch (error) {
       if (GraphPanel.currentPanel !== this) return;
-      console.error("Delphos: failed to index", error);
+      console.error("Delphos: indexing failed", error);
       const description = describeError(error);
       this.post({ type: "index:error", message: description });
-      vscode.window.showErrorMessage(`Delphos: failed to index (${description})`);
+      vscode.window.showErrorMessage(`Delphos: indexing failed (${description})`);
     } finally {
       this.indexing = false;
     }
@@ -290,7 +290,7 @@ export class GraphPanel {
     try {
       return await this.core.detectFramework(projectRoot);
     } catch (error) {
-      console.error("Delphos: failed to detect the framework", error);
+      console.error("Delphos: framework detection failed", error);
       return undefined;
     }
   }

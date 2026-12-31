@@ -1,0 +1,6 @@
+* { box-sizing: border-box; }
+html, body, #calls-root { height: 100%; margin: 0; padding: 0; overflow: hidden; }
+body { background: var(--paper); color: var(--ink); font: 13px var(--text-font); }
+#calls-root { display: flex; flex-direction: column; }
+code { padding: 0; background: none; color: inherit; }
+button:focus-visible, input:focus-visible { outline: 1px solid var(--ink); outline-offset: 2px; }

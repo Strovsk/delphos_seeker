@@ -1,8 +1,12 @@
 import * as vscode from "vscode";
+import { CallsPanel } from "./callsPanel/CallsPanel";
 import { GraphPanel } from "./panel/GraphPanel";
 
 export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(
+    vscode.commands.registerCommand("delphos.openCalls", () => CallsPanel.show(context)),
+    vscode.commands.registerCommand("delphos.callsFromFile", (uri?: vscode.Uri) => CallsPanel.show(context, uri)),
+
     vscode.commands.registerCommand("delphos.openGraph", () => {
       GraphPanel.createOrShow(context);
     }),
@@ -42,5 +46,6 @@ export function activate(context: vscode.ExtensionContext): void {
 }
 
 export function deactivate(): void {
+  CallsPanel.current?.close();
   GraphPanel.currentPanel?.dispose();
 }

@@ -11,12 +11,15 @@
 
 > Ask your code where it leads.
 
-Delphos reads a codebase and draws it as a graph of **gravitational nodes**: every file is a body, every import is a
-force. The more connections a file has, the bigger it gets and the more room it takes among the others.
+Delphos reads a codebase and shows, for the file you are in, **who calls it and what it calls**, all the way up to the
+route or page where each flow starts. It also draws the whole project as a field of **gravitational nodes**: the more
+links a file has, the bigger it gets.
+
+![Delphos in VS Code: the call tree of a file](./docs/extension.png)
 
 It comes in two parts:
 
-- **the VS Code extension**, which draws the graph;
+- **the VS Code extension**, which draws the trees and the graph;
 - **the core**, a Rust executable that reads the code. It also works on its own, and other tools can use it.
 
 Everything runs on your machine. Delphos does not send your code anywhere.
@@ -34,23 +37,35 @@ code --install-extension delphos.vsix
 
 **2. Open your project** in VS Code.
 
-**3. Draw the graph.** Right-click a file in the Explorer and pick **Graph from this file**. For the whole project, open
-the command palette and run **Delphos: Index the whole workspace**.
+**3. Open the call tree.** Right-click a file in the Explorer and pick **Call tree of this file**, or run **Delphos: Open
+call tree** in the command palette. The panel stays beside your code and follows the file you are editing.
 
-## Using the graph
+## Using it
+
+| View | What it shows |
+|---|---|
+| **Tree** | left to right: callers, the file and what it calls |
+| **Layers** | top to bottom, with one lane per file type (component, hook, service…) |
+| **Gravity** | the whole project; click a file to build its tree |
 
 | To… | Do this |
 |---|---|
-| zoom and move | scroll, and drag the background |
-| see a file's details, and open it | click its node |
-| switch between tree and graph | first select in the top bar |
-| find a file | search box in the top bar |
-| filter by role, such as `#react_component` | **Filters** panel |
-| color files by framework | framework select, automatic by default |
+| follow a single flow | pick it in **Flows**; the eye hides everything else |
+| find a file, function or route | `Ctrl+F` in the panel |
+| see where a call happens | click its node and look at the footer |
+| change the center of the tree | **Focus on this file** |
+| see only what you changed in Git | **Only changes** |
+| move and zoom | drag, and `Ctrl` + wheel |
+
+Each flow has its own geometric shape, so you can tell them apart without colors. The panel is black on white in light
+themes and white on black in dark ones.
+
+There is also a detailed import graph, with HTTP calls, links and filters by tag such as `#react_component`: run
+**Delphos: Index the whole workspace**, or pick **Graph from this file** in the Explorer.
 
 ## What it reads
 
-| | File graph | Call trees (core only) |
+| | Gravity and import graph | Call tree and layers |
 |---|---|---|
 | TypeScript (`.ts`, `.tsx`) | yes | yes |
 | Python | yes | not yet |
@@ -58,7 +73,7 @@ the command palette and run **Delphos: Index the whole workspace**.
 
 It recognizes the roles of files in Next.js, React, NestJS and Laravel, including hexagonal and modular Laravel projects.
 
-HTTP calls and API clients show up as nodes too. To name the services behind them, add a `graph.config.json` to the root
+In the import graph, HTTP calls and API clients show up as nodes too. To name the services behind them, add a `graph.config.json` to the root
 of your project:
 
 ```json

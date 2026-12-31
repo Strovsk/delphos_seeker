@@ -3,6 +3,7 @@ import * as path from "node:path";
 import { createInterface } from "node:readline";
 import type { FrameworkId } from "../../indexer/frameworks/FrameworkClassifier";
 import type { SerializedGraph } from "../../indexer/graph/types";
+import type { CoreFlows, CoreSummary } from "../callsPanel/coreAnswers";
 
 export interface IndexProgress {
   phase: "scanning" | "parsing";
@@ -51,9 +52,21 @@ export class CoreClient {
     return (framework as FrameworkId | null) ?? undefined;
   }
 
+  openProject(projectRoot: string, onProgress?: (progress: IndexProgress) => void): Promise<CoreSummary> {
+    return this.call("openProject", { projectRoot }, onProgress) as Promise<CoreSummary>;
+  }
+
+  filesChanged(projectRoot: string, files: string[]): Promise<CoreSummary> {
+    return this.call("filesChanged", { projectRoot, files }) as Promise<CoreSummary>;
+  }
+
+  flows(projectRoot: string, file: string): Promise<CoreFlows> {
+    return this.call("flows", { projectRoot, file }) as Promise<CoreFlows>;
+  }
+
   dispose(): void {
     this.process?.kill();
-    this.stop(new Error("The Delphos core was shut down."));
+    this.stop(new Error("The Delphos core was closed."));
   }
 
   private call(method: string, params: object, onProgress?: PendingCall["onProgress"]): Promise<unknown> {

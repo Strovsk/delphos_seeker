@@ -1,9 +1,10 @@
 {
   "name": "delphos",
   "displayName": "Delphos",
-  "description": "Indexes multi-language codebases (via tree-sitter) and renders a graph of gravitational nodes with PixiJS, in the style of the Obsidian graph.",
-  "version": "0.1.0",
+  "description": "Ask your code where it leads: call trees, layers and a gravitational graph of your codebase.",
+  "version": "0.2.0",
   "publisher": "delphos-dev",
+  "icon": "media/icon.png",
   "private": true,
   "repository": {
     "type": "git",
@@ -20,6 +21,16 @@
   "main": "./dist/extension.js",
   "contributes": {
     "commands": [
+      {
+        "command": "delphos.openCalls",
+        "title": "Open call tree",
+        "category": "Delphos"
+      },
+      {
+        "command": "delphos.callsFromFile",
+        "title": "Call tree of this file",
+        "category": "Delphos"
+      },
       {
         "command": "delphos.openGraph",
         "title": "Open gravitational graph",
@@ -44,6 +55,13 @@
     "menus": {
       "commandPalette": [
         {
+          "command": "delphos.openCalls"
+        },
+        {
+          "command": "delphos.callsFromFile",
+          "when": "false"
+        },
+        {
           "command": "delphos.openGraph"
         },
         {
@@ -59,12 +77,22 @@
       ],
       "explorer/context": [
         {
+          "command": "delphos.callsFromFile",
+          "group": "navigation@98",
+          "when": "resourceExtname =~ /\\.(ts|tsx|mts|cts|js|jsx|mjs|cjs|php)$/"
+        },
+        {
           "command": "delphos.graphFromFile",
           "group": "navigation@99",
           "when": "resourceExtname =~ /\\.(ts|tsx|mts|cts|js|jsx|mjs|cjs|py|php)$/"
         }
       ],
       "editor/title/context": [
+        {
+          "command": "delphos.callsFromFile",
+          "group": "navigation@98",
+          "when": "resourceExtname =~ /\\.(ts|tsx|mts|cts|js|jsx|mjs|cjs|php)$/"
+        },
         {
           "command": "delphos.graphFromFile",
           "group": "navigation@99"
@@ -86,12 +114,16 @@
     "@pixi/unsafe-eval": "^7.4.0",
     "d3-force": "^3.0.0",
     "pixi.js": "^7.4.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "tree-sitter-wasms": "^0.1.13",
     "web-tree-sitter": "^0.25.10"
   },
   "devDependencies": {
     "@types/d3-force": "^3.0.10",
     "@types/node": "^20.11.0",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
     "@types/vscode": "^1.85.0",
     "@typescript-eslint/eslint-plugin": "^7.0.0",
     "@typescript-eslint/parser": "^7.0.0",

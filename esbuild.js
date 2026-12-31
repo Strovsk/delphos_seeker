@@ -1,6 +1,6 @@
 // Extension build script, using esbuild.
 //
-// Two entry points:
+// Three entry points:
 //   - extension: src/extension.ts -> dist/extension.js (runs in the extension
 //     host, Node.js; "vscode" stays external, provided at runtime).
 //     "web-tree-sitter" and "tree-sitter-wasms" also stay external: they are
@@ -12,6 +12,8 @@
 //   - webview: src/graph/index.ts -> dist/webview/graph.js (runs inside the
 //     Webview, in the browser; packaged as an IIFE with the global
 //     "DelphosGraph", loaded via <script> by getWebviewContent.ts).
+//   - calls: src/calls/main.tsx -> dist/webview/calls.js and calls.css (the
+//     call tree in React, loaded by src/callsPanel).
 
 const esbuild = require("esbuild");
 
@@ -53,8 +55,24 @@ function buildWebview() {
   });
 }
 
+function buildCalls() {
+  return esbuild.context({
+    entryPoints: { calls: "src/calls/main.tsx" },
+    bundle: true,
+    format: "iife",
+    jsx: "automatic",
+    define: { "process.env.NODE_ENV": JSON.stringify(production ? "production" : "development") },
+    minify: production,
+    sourcemap: !production,
+    sourcesContent: false,
+    platform: "browser",
+    outdir: "dist/webview",
+    logLevel: "info",
+  });
+}
+
 async function main() {
-  const contexts = await Promise.all([buildExtension(), buildWebview()]);
+  const contexts = await Promise.all([buildExtension(), buildWebview(), buildCalls()]);
 
   if (watch) {
     await Promise.all(contexts.map((ctx) => ctx.watch()));

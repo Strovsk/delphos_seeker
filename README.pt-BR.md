@@ -11,12 +11,15 @@
 
 > Pergunte ao seu código aonde ele leva.
 
-O Delphos lê uma base de código e a desenha como um grafo de **nós gravitacionais**: cada arquivo é um corpo, cada import
-é uma força. Quanto mais ligações um arquivo tem, maior ele fica e mais espaço ocupa entre os outros.
+O Delphos lê uma base de código e mostra, para o arquivo em que você está, **quem o chama e o que ele chama**, até a rota
+ou página em que cada fluxo começa. Ele também desenha o projeto inteiro como um campo de **nós gravitacionais**: quanto
+mais ligações um arquivo tem, maior ele fica.
+
+![Delphos no VS Code: a árvore de chamada de um arquivo](./docs/extension.png)
 
 Ele tem duas partes:
 
-- **a extensão do VS Code**, que desenha o grafo;
+- **a extensão do VS Code**, que desenha as árvores e o grafo;
 - **o núcleo**, um executável em Rust que lê o código. Ele também funciona sozinho, e outras ferramentas podem usá-lo.
 
 Tudo roda na sua máquina. O Delphos não envia o seu código para lugar nenhum.
@@ -34,23 +37,38 @@ code --install-extension delphos.vsix
 
 **2. Abra o seu projeto** no VS Code.
 
-**3. Desenhe o grafo.** Clique com o botão direito em um arquivo no Explorer e escolha **Grafo a partir deste arquivo**.
-Para o projeto inteiro, abra a paleta de comandos e rode **Delphos: Indexar o workspace inteiro**.
+**3. Abra a árvore de chamada.** Clique com o botão direito num arquivo no Explorer e escolha **Call tree of this file**,
+ou rode **Delphos: Open call tree** na paleta de comandos. O painel fica ao lado do código e acompanha o arquivo que você
+está editando.
 
-## Usar o grafo
+> A interface da extensão é em inglês.
+
+## Usar
+
+| Visão | O que mostra |
+|---|---|
+| **Tree** | da esquerda para a direita: quem chama, o arquivo e o que ele chama |
+| **Layers** | de cima para baixo, com uma faixa por tipo de arquivo (componente, hook, serviço…) |
+| **Gravity** | o projeto inteiro; clique num arquivo para montar a árvore dele |
 
 | Para… | Faça |
 |---|---|
-| dar zoom e mover | role a tela e arraste o fundo |
-| ver os detalhes de um arquivo e abri-lo | clique no nó dele |
-| trocar entre árvore e grafo | primeiro select da barra de cima |
-| achar um arquivo | busca da barra de cima |
-| filtrar por papel, como `#react_component` | painel **Filtros** |
-| colorir os arquivos por framework | select de framework, automático por padrão |
+| seguir um fluxo só | escolha em **Flows**; o olho esconde o resto |
+| achar um arquivo, função ou rota | `Ctrl+F` no painel |
+| ver onde uma chamada acontece | clique no nó e olhe o rodapé |
+| mudar o centro da árvore | **Focus on this file** |
+| ver só o que você mudou no Git | **Only changes** |
+| mover e dar zoom | arraste, e `Ctrl` + roda |
+
+Cada fluxo tem uma forma geométrica, então dá para distingui-los sem cor. O painel é preto no branco nos temas claros e
+branco no preto nos escuros.
+
+Existe também um grafo de imports detalhado, com chamadas HTTP, links e filtro por tag, como `#react_component`: rode
+**Delphos: Index the whole workspace** ou escolha **Graph from this file** no Explorer.
 
 ## O que ele lê
 
-| | Grafo de arquivos | Árvores de chamada (só no núcleo) |
+| | Gravity e grafo de imports | Tree e Layers |
 |---|---|---|
 | TypeScript (`.ts`, `.tsx`) | sim | sim |
 | Python | sim | ainda não |
@@ -59,7 +77,7 @@ Para o projeto inteiro, abra a paleta de comandos e rode **Delphos: Indexar o wo
 Ele reconhece o papel dos arquivos em Next.js, React, NestJS e Laravel, inclusive em projetos Laravel hexagonais e
 modulares.
 
-Chamadas HTTP e clientes de API também viram nós. Para dar nome aos serviços por trás deles, ponha um
+No grafo de imports, chamadas HTTP e clientes de API também viram nós. Para dar nome aos serviços por trás deles, ponha um
 `graph.config.json` na raiz do seu projeto:
 
 ```json
