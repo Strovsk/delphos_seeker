@@ -2,9 +2,13 @@
   "name": "delphos",
   "displayName": "Delphos",
   "description": "Indexes multi-language codebases (via tree-sitter) and renders a graph of gravitational nodes with PixiJS, in the style of the Obsidian graph.",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "publisher": "delphos-dev",
   "private": true,
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Strovsk/delphos_seeker.git"
+  },
   "engines": {
     "vscode": "^1.85.0"
   },
@@ -69,11 +73,13 @@
     }
   },
   "scripts": {
-    "vscode:prepublish": "npm run build:core && npm run build",
+    "vscode:prepublish": "npm run build",
     "build": "node esbuild.js --production",
     "build:core": "node scripts/build-core.js",
     "watch": "node esbuild.js --watch",
     "compile": "tsc -noEmit -p ./",
+    "package": "npm run build:core && npm run package:vsix",
+    "package:vsix": "vsce package --no-dependencies --skip-license --out dist/delphos.vsix",
     "lint": "eslint src indexer --ext ts"
   },
   "dependencies": {
@@ -89,6 +95,7 @@
     "@types/vscode": "^1.85.0",
     "@typescript-eslint/eslint-plugin": "^7.0.0",
     "@typescript-eslint/parser": "^7.0.0",
+    "@vscode/vsce": "3.2.1",
     "esbuild": "^0.20.0",
     "eslint": "^8.56.0",
     "typescript": "^5.3.3"

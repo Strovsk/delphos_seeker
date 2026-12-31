@@ -9,8 +9,7 @@ graph.
 
 ## Where the code lives
 
-Implementation in the `delphos_seeker` repository (remote
-`git@github.com:Strovsk/delphos_seeker.git`).
+Implementation in this repository (`github.com/Strovsk/delphos_seeker`).
 
 ## Architectural decisions
 

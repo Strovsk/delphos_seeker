@@ -8,8 +8,13 @@ esbuild.js
 tsconfig.json
 .eslintrc.json
 .gitignore
+.github/**
 node_modules/**
-!node_modules/web-tree-sitter/**
-!node_modules/tree-sitter-wasms/**
 **/*.map
 .git/**
+graph.config.json
+docs/**
+dist/*.vsix
+dist/core/*/manifest.json
+_to_delete/**
+README.pt-BR.md

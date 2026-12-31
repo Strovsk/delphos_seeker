@@ -1,67 +1,115 @@
+![Delphos: a triangle of ten connected points inside a circle](./docs/cover.png)
+
+[![CI](https://img.shields.io/github/actions/workflow/status/Strovsk/delphos_seeker/ci.yml?branch=main&style=for-the-badge&label=CI)](https://github.com/Strovsk/delphos_seeker/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/Strovsk/delphos_seeker?style=for-the-badge&color=111111)](https://github.com/Strovsk/delphos_seeker/releases/latest)
+![VS Code](https://img.shields.io/badge/VS_Code-1.85%2B-111111?style=for-the-badge)
+![Rust](https://img.shields.io/badge/Rust-core-111111?style=for-the-badge&logo=rust&logoColor=ffffff)
+
 # Delphos
 
-VS Code extension that indexes a codebase and renders it as a graph of
-**gravitational nodes**: nodes that attract and repel each other according
-to their relationships, in the visual spirit of Obsidian's note graph.
+**English** · [Português](./README.pt-BR.md)
 
-For architectural decisions, project structure and roadmap, see
-[`spec/arch/architecture.md`](./spec/arch/architecture.md).
+> Ask your code where it leads.
 
-## Running locally (step by step)
+Delphos reads a codebase and draws it as a graph of **gravitational nodes**: every file is a body, every import is a
+force. The more connections a file has, the bigger it gets and the more room it takes among the others.
 
-1. Open **this folder** (`delphos_seeker`) in VS Code. It must be exactly
-   this folder as the workspace root, not a parent folder.
-2. In the terminal, inside it:
+It comes in two parts:
 
-   ```bash
-   npm install
-   npm run build:core # compiles the Rust core (needs cargo and gcc)
-   npm run watch     # compiles in watch mode (esbuild), leave it running
-   ```
+- **the VS Code extension**, which draws the graph;
+- **the core**, a Rust executable that reads the code. It also works on its own, and other tools can use it.
 
-3. Press **F5** (or go to *Run and Debug* → ▶ *Run Delphos Extension*). This
-   **opens a second VS Code window**, with "[Extension Development Host]" in
-   the title: it is a separate instance, running the extension from your
-   local code.
-4. **In that second window** (not in the original one), open the command
-   palette (`Ctrl+Shift+P` / `Cmd+Shift+P`) and type:
+Everything runs on your machine. Delphos does not send your code anywhere.
 
-   ```
-   Delphos: Open Gravitational Graph
-   ```
+## Get started
 
-   This opens the graph panel (for now, only the placeholder: the analyzer
-   and the PixiJS rendering are still being implemented, see the roadmap).
+You need VS Code 1.85 or newer, on Linux (glibc 2.34+) or macOS, x64 or arm64.
 
-## If the command does not show up in the palette
+**1. Install the extension**
 
-- Confirm that you are looking at the **"[Extension Development Host]"**
-  window (it appears in the window title), and not at the original window
-  where you edited the code, where the extension is not loaded.
-- Confirm that F5 was pressed with this folder (`delphos_seeker`) open as
-  the workspace root: `launch.json` uses `${workspaceFolder}`, which must
-  point here.
-- Check that `dist/extension.js` exists. If it does not (or if you never ran
-  `npm install` / `npm run watch`/`build`), the extension has nothing to
-  load:
+```bash
+curl -LO https://github.com/Strovsk/delphos_seeker/releases/latest/download/delphos.vsix
+code --install-extension delphos.vsix
+```
 
-  ```bash
-  npm install
-  npm run build
-  ```
+**2. Open your project** in VS Code.
 
-- In the Extension Development Host window, open **Help → Toggle Developer
-  Tools → Console** (or the *Output* panel → select "Log (Extension Host)")
-  and look for activation errors of the "delphos" extension.
-- If you added new dependencies to `package.json` (e.g. when the indexer
-  gained `pixi.js`/`web-tree-sitter`) after having run `npm install` once,
-  run `npm install` again before the next F5.
+**3. Draw the graph.** Right-click a file in the Explorer and pick **Graph from this file**. For the whole project, open
+the command palette and run **Delphos: Index the whole workspace**.
 
-## Other known issues
+## Using the graph
 
-- If `git status`/`git add` hang, there may be an orphan `.git/index.lock`:
-  delete the file by hand and try again.
-- `npm run compile` runs the type check (`tsc -noEmit`); `npm run
-  build`/`watch` (esbuild) does **not** type check. A type error does not
-  stop the bundle from being generated, but it is worth running `npm run
-  compile` now and then to catch those errors early.
+| To… | Do this |
+|---|---|
+| zoom and move | scroll, and drag the background |
+| see a file's details, and open it | click its node |
+| switch between tree and graph | first select in the top bar |
+| find a file | search box in the top bar |
+| filter by role, such as `#react_component` | **Filters** panel |
+| color files by framework | framework select, automatic by default |
+
+## What it reads
+
+| | File graph | Call trees (core only) |
+|---|---|---|
+| TypeScript (`.ts`, `.tsx`) | yes | yes |
+| Python | yes | not yet |
+| PHP | not yet | yes |
+
+It recognizes the roles of files in Next.js, React, NestJS and Laravel, including hexagonal and modular Laravel projects.
+
+HTTP calls and API clients show up as nodes too. To name the services behind them, add a `graph.config.json` to the root
+of your project:
+
+```json
+{
+  "gateways": [
+    {
+      "pattern": "^https?://api\\.acme\\.internal/(?<repository>[a-z0-9-]+)",
+      "company": "acme",
+      "repositoryGroup": "repository"
+    }
+  ]
+}
+```
+
+## Using the core on its own
+
+Each [release](https://github.com/Strovsk/delphos_seeker/releases/latest) also has the core for each system, such as
+`delphos-core-linux-x64`. It reads one JSON request per line and answers the same way:
+
+```bash
+chmod +x delphos-core-linux-x64
+echo '{"id":1,"method":"openProject","params":{"projectRoot":"/path/to/project"}}' | ./delphos-core-linux-x64
+```
+
+Methods: `version`, `openProject`, `filesChanged`, `closeProject`, `detectFramework`, `flows`, `unlinkedCalls` and
+`index`.
+
+## Developing
+
+You need Node.js, Rust and a C compiler.
+
+```bash
+npm install
+npm run build:core
+npm run watch
+```
+
+Then press **F5** in VS Code. A second window opens with the extension loaded.
+
+| To… | Run |
+|---|---|
+| test the core | `cargo test` in `core/` |
+| check types and style | `npm run compile` and `npm run lint` |
+| build `dist/delphos.vsix` for your system | `npm run package` |
+
+**Releasing:** set the same new version in `core/Cargo.toml` and `package.json`, run `cargo check` in `core/` and
+`npm install` to update the lock files, and push to `main`. CI runs the tests, builds the core for the four systems,
+packs the `.vsix` and creates the release.
+
+Design decisions are in [`spec/arch/architecture.md`](./spec/arch/architecture.md).
+
+---
+
+<p align="center"><sub>🐇 The Strovsk's March Hare Was Here</sub></p>

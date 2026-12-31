@@ -1,0 +1,138 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - name: Core
+        working-directory: core
+        run: |
+          cargo fmt --check
+          cargo test --locked
+      - name: Extension
+        run: |
+          npm ci
+          npm run compile
+          npm run lint
+          npm run build
+
+  version:
+    name: Version
+    needs: test
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      publish: ${{ steps.version.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"$/\1/p' core/Cargo.toml | head -1)"
+          extension="$(jq -r .version package.json)"
+          if [ "$version" != "$extension" ]; then
+            echo "::error::core/Cargo.toml is at $version and package.json is at $extension. Both versions must match."
+            exit 1
+          fi
+          tag="v$version"
+          released="$(gh release list --limit 200 --json tagName --jq '.[].tagName')"
+          publish=true
+          if grep -qxF "$tag" <<< "$released"; then publish=false; fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+          echo "$tag, publish: $publish" >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    name: Binary ${{ matrix.system }}
+    needs: version
+    if: needs.version.outputs.publish == 'true'
+    strategy:
+      matrix:
+        include:
+          - { system: linux-x64, runner: ubuntu-24.04 }
+          - { system: linux-arm64, runner: ubuntu-24.04-arm }
+          - { system: darwin-arm64, runner: macos-15 }
+          - { system: darwin-x64, runner: macos-15-intel }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build
+        working-directory: core
+        run: cargo build --release --locked
+      - name: Check that it starts
+        run: core/target/release/delphos-core < /dev/null
+      - run: cp core/target/release/delphos-core delphos-core-${{ matrix.system }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: delphos-core-${{ matrix.system }}
+          path: delphos-core-${{ matrix.system }}
+          if-no-files-found: error
+
+  extension:
+    name: Extension .vsix
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/download-artifact@v8
+        with:
+          path: binaries
+          merge-multiple: true
+      - name: Collect the binaries
+        run: |
+          for binary in binaries/delphos-core-*; do
+            install -D -m 755 "$binary" "dist/core/${binary#binaries/delphos-core-}/delphos-core"
+          done
+      - run: npm ci
+      - name: Package
+        run: npm run package:vsix
+      - name: Check the package
+        run: |
+          for system in linux-x64 linux-arm64 darwin-arm64 darwin-x64; do
+            unzip -Z dist/delphos.vsix "extension/dist/core/$system/delphos-core" | grep -q '^-rwx'
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: delphos-vsix
+          path: dist/delphos.vsix
+          if-no-files-found: error
+
+  release:
+    name: Release
+    needs: [version, extension]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency: release
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: assets
+          merge-multiple: true
+      - name: Publish
+        working-directory: assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: gh release create "$TAG" --target "$GITHUB_SHA" --title "Delphos $TAG" --generate-notes delphos.vsix delphos-core-*
